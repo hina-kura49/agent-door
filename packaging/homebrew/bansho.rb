@@ -32,10 +32,13 @@ class Bansho < Formula
       Create the local CA once:
         bansho init
 
+      Check-up of your agents, MCP servers and skills (reads files only):
+        bansho scan
+
       Use it per command (nothing else on your Mac is touched):
         bansho run --ask -- claude
 
-      Menu bar app:
+      Menu bar app (protection starts when it opens):
         open #{opt_prefix}/Bansho.app
       (or link it: ln -s #{opt_prefix}/Bansho.app /Applications/)
 

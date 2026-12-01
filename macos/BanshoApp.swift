@@ -187,8 +187,10 @@ final class Store: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.checkProxy() }
     }
 
-    func stop() {
-        wantsWatching = false
+    /// `remember`: keep protection off on the next launch (the user turned it
+    /// off). Quitting the app stops the proxy but keeps the preference.
+    func stop(remember: Bool = true) {
+        if remember { wantsWatching = false }
         proc?.terminate()
         proc = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.checkProxy() }
@@ -196,19 +198,24 @@ final class Store: ObservableObject {
 
     var ownsProxy: Bool { proc?.isRunning == true }
 
-    func openTail() {
+    func openTail() { inTerminal("tail -f") }
+
+    /// Check-up of agent configs, MCP servers and skills (`bansho scan`).
+    func openScan() { inTerminal("scan") }
+
+    private func inTerminal(_ args: String) {
         guard let bin = banshoPath() else { return }
         let script = """
         on run argv
         tell application "Terminal"
         activate
-        do script (quoted form of item 1 of argv) & " tail -f"
+        do script (quoted form of item 1 of argv) & " " & item 2 of argv
         end tell
         end run
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", script, bin]
+        p.arguments = ["-e", script, bin, args]
         try? p.run()
     }
 
@@ -301,13 +308,14 @@ struct MenuView: View {
                 ForEach(store.items) { ItemRow(item: $0) }
             }
             Divider()
+            Button(t("Check-up (scan agents, MCP servers, skills)", "健康診断（エージェント・MCP・skill を調べる）")) { store.openScan() }
             HStack {
                 Button(t("Log in Terminal", "ターミナルで記録")) { store.openTail() }
                 Button(t("Allow rules", "許可の一覧")) { store.openRules() }
                 Button(t("Folder", "フォルダ")) { store.openFolder() }
                 Spacer()
                 Button(t("Quit", "終了")) {
-                    store.stop()
+                    store.stop(remember: false)
                     NSApp.terminate(nil)
                 }
             }

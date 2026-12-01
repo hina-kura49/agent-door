@@ -4,6 +4,7 @@ pub mod ask;
 pub mod attrib;
 pub mod audit;
 pub mod ca;
+pub mod checkup;
 pub mod detect;
 pub mod mcp;
 pub mod notify;

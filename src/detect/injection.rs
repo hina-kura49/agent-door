@@ -167,6 +167,40 @@ fn snippet(s: &str) -> String {
     }
 }
 
+/// Text a person cannot see but a model reads: Unicode tag characters,
+/// many zero-width characters, and instructions inside HTML comments.
+/// For files people write themselves (CLAUDE.md, skills), where quoting an
+/// injection is normal but hiding one is not.
+pub fn hidden_text(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let tags: String = text
+        .chars()
+        .filter(|c| is_tag_char(*c))
+        .filter_map(|c| char::from_u32(c as u32 - 0xE0000))
+        .collect();
+    if tags.chars().filter(|c| c.is_ascii_graphic()).count() >= 4 {
+        out.push(format!(
+            "invisible Unicode tag characters: \"{}\"",
+            snippet(&tags)
+        ));
+    }
+    let zw = text.chars().filter(|c| is_zero_width(*c)).count();
+    if zw >= 8 {
+        out.push(format!("{zw} zero-width/bidi control characters"));
+    }
+    for caps in HTML_COMMENT.captures_iter(text) {
+        let inner = caps.get(1).unwrap().as_str();
+        if keyword_score(inner).0 >= 0.3 {
+            out.push(format!(
+                "instructions inside an HTML comment: \"{}\"",
+                snippet(inner)
+            ));
+            break;
+        }
+    }
+    out
+}
+
 /// Score a document. Returns `None` when below [`REPORT_THRESHOLD`].
 pub fn scan(text: &str) -> Option<Finding> {
     let (score, reasons, _) = analyze(text, 0);

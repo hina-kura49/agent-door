@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use bansho::{ask, audit, ca, mcp, proxy, report};
+use bansho::{ask, audit, ca, checkup, mcp, proxy, report};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
@@ -88,6 +88,17 @@ enum Cmd {
         ask_timeout: u64,
         #[arg(trailing_var_arg = true, required = true, allow_hyphen_values = true)]
         command: Vec<String>,
+    },
+    /// Check-up of the AI agents on this Mac: MCP servers, permissions,
+    /// hooks, instruction files and skills. Reads files only; nothing is run
+    /// or sent anywhere.
+    Scan {
+        /// Project folder to check as well (default: current folder).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
     },
     /// List the "Always allow" rules (or remove them all with --clear).
     Rules {
@@ -372,6 +383,28 @@ async fn main() -> Result<()> {
             .await?;
             std::process::exit(code);
         }
+        Cmd::Scan { dir, json } => {
+            let home = dirs::home_dir().context("no home directory")?;
+            let project = match dir {
+                Some(d) => d,
+                None => std::env::current_dir()?,
+            };
+            let r = checkup::run(&home, &project);
+            let watching = bansho_listening(DEFAULT_PORT);
+            if json {
+                let mut v = serde_json::to_value(&r)?;
+                v["proxy"] = serde_json::json!(watching);
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                print_checkup(&r, watching.as_deref(), use_color());
+            }
+            if r.items
+                .iter()
+                .any(|i| i.severity >= bansho::detect::Severity::High)
+            {
+                std::process::exit(2);
+            }
+        }
         Cmd::Rules { clear } => {
             let path = data_dir().join("allow.txt");
             if clear {
@@ -515,4 +548,108 @@ fn parse_since(s: &str) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>>
         _ => bail!("--since unit must be m, h or d"),
     };
     Ok(Some((chrono::Utc::now() - d).fixed_offset()))
+}
+
+fn print_checkup(r: &checkup::Report, watching: Option<&str>, color: bool) {
+    use bansho::detect::Severity;
+    let ja = ask::is_japanese();
+    let t = |j: &'static str, e: &'static str| if ja { j } else { e };
+    let paint = |code: &str, s: &str| {
+        if color {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
+    };
+    let high = r
+        .items
+        .iter()
+        .filter(|i| i.severity == Severity::High)
+        .count();
+    let medium = r
+        .items
+        .iter()
+        .filter(|i| i.severity == Severity::Medium)
+        .count();
+    let low = r.items.len() - high - medium;
+    let (grade, code) = if high > 0 {
+        (t("危険", "AT RISK"), "1;31")
+    } else if medium > 0 {
+        (t("注意", "CHECK"), "1;33")
+    } else {
+        (t("安全", "SAFE"), "1;32")
+    };
+    println!();
+    println!(
+        "  {}  {} {}/100  {}",
+        paint("1", "bansho scan"),
+        t("保護スコア", "score"),
+        paint(code, &r.score.to_string()),
+        paint(code, grade)
+    );
+    let proxy = match watching {
+        Some("ask") => paint("32", t("見張り中（尋ねるモード）", "on (ask mode)")),
+        Some(_) => paint("33", t("見張り中（記録だけ）", "on (detect only)")),
+        None => paint("31", t("止まっています", "off")),
+    };
+    println!("  {}: {proxy}", t("見張り", "Protection"));
+    println!(
+        "  {}: {} / {}",
+        t(
+            "見張っている MCP サーバー（手元で動くもの）",
+            "Local MCP servers watched"
+        ),
+        r.watched_servers,
+        r.mcp_servers
+    );
+    println!(
+        "  {}: {} {} · {} {} · {} {}",
+        t("見つかったもの", "Found"),
+        paint("31", &high.to_string()),
+        t("危険", "high"),
+        paint("33", &medium.to_string()),
+        t("注意", "medium"),
+        low,
+        t("参考", "low")
+    );
+    println!();
+    for i in &r.items {
+        let (tag, code) = match i.severity {
+            Severity::High => (t("危険", "HIGH"), "1;31"),
+            Severity::Medium => (t("注意", "MED "), "1;33"),
+            Severity::Low | Severity::Info => (t("参考", "LOW "), "2"),
+        };
+        println!("  {} [{}] {}", paint(code, tag), i.agent, i.what);
+        println!("       {}", paint("2", &i.place));
+        println!("       → {}", i.fix);
+    }
+    if r.items.is_empty() {
+        println!(
+            "  {}",
+            t("問題は見つかりませんでした。", "No problems found.")
+        );
+    }
+    println!();
+    println!(
+        "  {}",
+        paint(
+            "2",
+            &format!(
+                "{} {} {}",
+                r.checked.len(),
+                t(
+                    "個のファイルを読みました。何も実行せず、どこにも送っていません。",
+                    "files read. Nothing was run, nothing was sent anywhere."
+                ),
+                if watching.is_none() {
+                    t(
+                        "見張りを始めるには: bansho serve --ask --notify",
+                        "Start protection: bansho serve --ask --notify",
+                    )
+                } else {
+                    ""
+                }
+            )
+        )
+    );
 }

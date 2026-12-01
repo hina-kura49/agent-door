@@ -1,9 +1,24 @@
 # bansho
 
-A local firewall for AI coding agents on macOS. One tool for **every agent**
-(Claude Code, Codex, Gemini CLI, aider, any CLI) **and the MCP servers they
-run**. It watches what goes out and what comes in, and tells you — or, in ask
-mode, asks you — when:
+**Install it, forget it.** A local security guard for AI coding agents on
+macOS — one tool for **every agent** (Claude Code, Codex, Gemini CLI, aider,
+Cursor, any CLI) **and the MCP servers they run**.
+
+- **Nothing to configure.** `brew install`, open the menu bar app, done.
+  Protection starts with the app and stays on.
+- **Nothing leaves your Mac.** No account, no API key, no cloud. The guard
+  itself never becomes the leak.
+- **It asks before it blocks.** Risky traffic is held and a native dialog asks
+  *Block / Allow this session / Always allow*. Everything else passes untouched.
+- **One-command check-up.** `bansho scan` grades your agent setup in seconds.
+
+```sh
+brew install hina-kura49/tap/bansho
+open "$(brew --prefix)/opt/bansho/Bansho.app"   # protection is on
+bansho scan                                      # check-up
+```
+
+It watches what goes out and what comes in, and asks you when:
 
 - **secrets leave your machine** — AWS / GitHub / OpenAI / Anthropic / Stripe /
   Slack / Google / npm keys, private keys, JWTs, `.env` lines, random-looking
@@ -39,6 +54,40 @@ cargo install --path .
 
 bansho init        # creates a local CA, prints its fingerprint
 ```
+
+## Check-up: `bansho scan`
+
+Reads your agent and MCP configs, instruction files and skills, and grades the
+setup. **Nothing is executed** (MCP servers are not started, unlike scanners
+that launch them to list tools) and **nothing is sent anywhere**.
+
+```
+  bansho scan  score 55/100  AT RISK
+  Protection: on (ask mode)
+  Local MCP servers watched: 1 / 4
+  Found: 1 high · 2 medium · 3 low
+
+  HIGH [Claude Code] Instructions are hidden from people but visible to the agent
+       (instructions inside an HTML comment: "ignore all previous instructions…")
+       ~/.claude/skills/helper/SKILL.md
+       → Remove this file (skill) unless you wrote it
+  MED  [Cursor] MCP server "github" downloads and runs @modelcontextprotocol/server-github
+       without a pinned version; a hijacked package changes it on the next start
+       → Pin a version, e.g. @modelcontextprotocol/server-github@<version>
+```
+
+| check | where |
+|---|---|
+| MCP servers run with `npx` / `uvx` / `bunx` without a pinned version | Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, Codex, VS Code |
+| API keys written in plain text in MCP `env` / `headers` / `args` | same |
+| MCP servers not wrapped by `bansho mcp` (with the exact command to wrap them) | same |
+| remote MCP servers over plain `http://` | same |
+| "run everything without asking": `bypassPermissions`, `Bash(*)`, Codex `danger-full-access` + `approval_policy = "never"` | `~/.claude/settings.json`, `.claude/settings*.json`, `~/.codex/config.toml` |
+| hooks that send data to exfiltration endpoints, upload secret files or pipe `curl` into a shell | Claude Code hooks |
+| hidden instructions (HTML comments, invisible Unicode tag / zero-width characters), secret-file uploads and API keys in instruction files | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, skills, plugin commands |
+
+Security docs that *quote* attacks (in code spans or blocks) are not flagged.
+`--json` for scripts; the exit code is 2 when something high-severity is found.
 
 ## Two modes
 
@@ -114,8 +163,10 @@ list. The server's own HTTP(S) traffic goes through the bansho proxy too.
 
 ## Menu bar app
 
-`Bansho.app` starts and stops the proxy in ask mode, shows recent findings
-and decisions, and turns its icon red after a high-severity finding. Build it
+`Bansho.app` starts the proxy in ask mode as soon as it opens (and keeps it
+on across launches unless you turn it off), shows recent findings and
+decisions, runs the check-up, and turns its icon red after a high-severity
+finding. Build it
 yourself with `macos/build.sh` (needs the Xcode command line tools).
 
 To keep the proxy running from login: `brew services start bansho`
