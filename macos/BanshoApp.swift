@@ -87,8 +87,20 @@ final class Store: ObservableObject {
     private var timer: Timer?
     private var lastSize: UInt64 = 0
 
+    /// Protection stays on across launches unless the user turned it off.
+    private var wantsWatching: Bool {
+        get { UserDefaults.standard.object(forKey: "watching") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "watching") }
+    }
+
     init() {
         refresh()
+        if wantsWatching {
+            // Start only if nothing (e.g. `brew services`) already listens on 8877.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if !self.running { self.start() }
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -163,6 +175,7 @@ final class Store: ObservableObject {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["serve", "--ask", "--notify"]
+        wantsWatching = true
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do {
@@ -175,6 +188,7 @@ final class Store: ObservableObject {
     }
 
     func stop() {
+        wantsWatching = false
         proc?.terminate()
         proc = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.checkProxy() }

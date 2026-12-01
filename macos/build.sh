@@ -2,6 +2,8 @@
 # Build Bansho.app (menu bar app). Usage: macos/build.sh [path/to/bansho]
 # If a bansho binary is given, it is bundled inside the app.
 set -eu
+BIN=""
+if [ $# -ge 1 ]; then BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); fi
 cd "$(dirname "$0")"
 APP=build/Bansho.app
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
@@ -24,6 +26,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>MIT</string>
 </dict></plist>
 PLIST
-if [ $# -ge 1 ]; then cp "$1" "$APP/Contents/Resources/bansho"; fi
+if [ -n "$BIN" ]; then cp "$BIN" "$APP/Contents/Resources/bansho"; fi
 codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
 echo "built $APP"

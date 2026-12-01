@@ -146,21 +146,21 @@ async fn ensure_proxy(
     ask_timeout: u64,
     notify: bool,
     echo: bool,
-) -> Result<(u16, Option<proxy::Running>)> {
+) -> Result<(u16, Option<proxy::Running>, bool)> {
     if let Some(mode) = bansho_listening(port) {
         if ask && mode != "ask" {
             eprintln!(
                 "bansho: note: the running `bansho serve` on {port} is in {mode} mode; restart it with --ask to hold traffic"
             );
         }
-        return Ok((port, None));
+        return Ok((port, None, mode == "ask"));
     }
     let mut cfg = proxy::Config::new(([127, 0, 0, 1], 0).into(), data_dir());
     cfg.notify = notify;
     cfg.echo = echo;
     cfg.asker = asker(ask, ask_timeout);
     let r = proxy::start(cfg).await?;
-    Ok((r.addr.port(), Some(r)))
+    Ok((r.addr.port(), Some(r), ask))
 }
 
 fn use_color() -> bool {
@@ -297,7 +297,7 @@ async fn main() -> Result<()> {
             let ca = ca::Ca::load_or_create(&dir)?;
             let before = audit::read_all(&audit_path()).map(|v| v.len()).unwrap_or(0);
 
-            let (port, _running) = ensure_proxy(port, ask, ask_timeout, notify, echo).await?;
+            let (port, _running, held) = ensure_proxy(port, ask, ask_timeout, notify, echo).await?;
             if std::env::var_os("NODE_EXTRA_CA_CERTS").is_some() {
                 eprintln!(
                     "bansho: note: NODE_EXTRA_CA_CERTS was set; it is replaced for this command"
@@ -305,7 +305,7 @@ async fn main() -> Result<()> {
             }
             eprintln!(
                 "bansho: session {label} via 127.0.0.1:{port} ({})",
-                if ask { "ask mode" } else { "detect-only" }
+                if held { "ask mode" } else { "detect-only" }
             );
             let mut child = tokio::process::Command::new(&command[0])
                 .args(&command[1..])
@@ -360,7 +360,7 @@ async fn main() -> Result<()> {
             );
             let dir = data_dir();
             let ca = ca::Ca::load_or_create(&dir)?;
-            let (port, _running) = ensure_proxy(port, ask, ask_timeout, notify, false).await?;
+            let (port, _running, _) = ensure_proxy(port, ask, ask_timeout, notify, false).await?;
             let code = mcp::run(mcp::McpConfig {
                 env: child_env(port, &format!("mcp-{label}"), &ca),
                 label,
