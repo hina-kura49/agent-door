@@ -1,10 +1,10 @@
 [package]
 name = "bansho"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["kura"]
-description = "A local, detect-only firewall for AI agents on macOS: watches what your coding agent sends out and pulls in."
+description = "A local firewall for AI coding agents on macOS: catches secrets leaving and prompt injection coming in, for any agent and its MCP servers; can hold risky traffic until you decide."
 repository = "https://github.com/hina-kura49/bansho"
 readme = "README.md"
 

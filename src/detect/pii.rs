@@ -158,10 +158,27 @@ pub fn scan(text: &str) -> Vec<Finding> {
         if spans.iter().any(|s| overlaps(*s, (m.start(), m.end()))) {
             continue;
         }
+        if inside_longer_token(text, m.start(), m.end()) {
+            continue;
+        }
         spans.push((m.start(), m.end()));
         out.push(Finding::new("pii.phone", Severity::Low, m.as_str()));
     }
     out
+}
+
+/// A match glued to more `-`/`_`/`.`-joined alphanumerics (UUIDs, version
+/// strings, IDs) is part of an identifier, not a phone number.
+fn inside_longer_token(text: &str, start: usize, end: usize) -> bool {
+    let b = text.as_bytes();
+    let joined = |sep: u8, next: Option<&u8>| {
+        matches!(sep, b'-' | b'_' | b'.') && next.is_some_and(|c| c.is_ascii_alphanumeric())
+    };
+    let before = start >= 2 && joined(b[start - 1], b.get(start - 2));
+    let after = end < b.len() && joined(b[end], b.get(end + 1));
+    let hex_glued = (start > 0 && b[start - 1].is_ascii_alphanumeric())
+        || b.get(end).is_some_and(|c| c.is_ascii_alphanumeric());
+    before || after || hex_glued
 }
 
 fn floor_char(s: &str, mut i: usize) -> usize {
@@ -197,6 +214,13 @@ mod tests {
         let f = ids(t);
         assert!(f.contains(&"pii.email".into()), "{f:?}");
         assert!(f.contains(&"pii.phone".into()), "{f:?}");
+    }
+
+    #[test]
+    fn ids_are_not_phone_numbers() {
+        assert!(ids("event_id: 4f1c2a9e-0301-4123-8123-9a8b7c6d5e4f").is_empty());
+        assert!(ids("build 2026-0301-4123-1").is_empty());
+        assert!(ids("電話は 03-1234-5678 です").contains(&"pii.phone".into()));
     }
 
     #[test]

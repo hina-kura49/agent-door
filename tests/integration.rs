@@ -248,3 +248,106 @@ async fn proxy_end_to_end() {
     assert!(v.broken_at.is_none());
     assert!(v.records >= 4);
 }
+
+/// Ask mode: risky requests and responses are held and, when the answer is
+/// Block, replaced with a 403 that explains why. Clean traffic passes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ask_mode_blocks_and_allows() {
+    use bansho::ask::{Answer, FixedAsker};
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let home = tempfile::tempdir().unwrap();
+    let (up_port, up_ca) = start_upstream().await;
+    let mut cfg = proxy::Config::new(([127, 0, 0, 1], 0).into(), home.path().to_path_buf());
+    cfg.upstream_roots = vec![up_ca];
+    cfg.asker = Some(Arc::new(FixedAsker(Answer::Block)));
+    let running = proxy::start(cfg).await.unwrap();
+    let pport = running.addr.port();
+    let log = home.path().join("audit.jsonl");
+    let ca_pem = std::fs::read(home.path().join("ca.pem")).unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://asktest:x@127.0.0.1:{pport}")).unwrap())
+        .tls_built_in_root_certs(false)
+        .add_root_certificate(reqwest::Certificate::from_pem(&ca_pem).unwrap())
+        .build()
+        .unwrap();
+    let base = format!("https://localhost:{up_port}");
+
+    // Clean request: passes (first-time host with a tiny body is only LOW).
+    let r = client
+        .post(format!("{base}/x"))
+        .body("hello")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.text().await.unwrap(), "ok");
+
+    // Secret: blocked before it leaves.
+    let r = client
+        .post(format!("{base}/upload"))
+        .body(concat!("aws=AKI", "AQWERTYUIOPASDFGH"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(r.headers()["x-bansho"], "blocked");
+    assert!(r.text().await.unwrap().contains("bansho blocked"));
+    let rec = wait_for(&log, |r| {
+        r["event"] == "decision" && r["direction"] == "outbound"
+    })
+    .await;
+    assert_eq!(rec["allowed"], false);
+    assert_eq!(rec["how"], "asked_block");
+
+    // Same secret again in this session: blocked without asking.
+    let r = client
+        .post(format!("{base}/upload"))
+        .body(concat!("aws=AKI", "AQWERTYUIOPASDFGH"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    wait_for(&log, |r| r["how"] == "remembered_block").await;
+
+    // Injected page: withheld from the agent.
+    let r = client.get(format!("{base}/page")).send().await.unwrap();
+    assert_eq!(r.status(), 403);
+    let body = r.text().await.unwrap();
+    assert!(body.contains("withheld"), "{body}");
+    assert!(!body.contains("id_rsa"));
+
+    // SSE is still streamed (never held).
+    let mut r = client.get(format!("{base}/sse")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.chunk().await.unwrap().is_some());
+
+    let v = bansho::audit::verify(&log).unwrap();
+    assert!(v.broken_at.is_none());
+}
+
+/// Several processes appending to one log keep a single unbroken chain.
+#[test]
+fn concurrent_writers_keep_the_chain() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("audit.jsonl");
+    let handles: Vec<_> = (0..4)
+        .map(|i| {
+            let p = path.clone();
+            std::thread::spawn(move || {
+                // Separate AuditLog instances = separate file handles, like
+                // separate processes.
+                let log = bansho::audit::AuditLog::open(&p).unwrap();
+                for j in 0..50 {
+                    log.append("test", serde_json::json!({"w": i, "j": j}))
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    let v = bansho::audit::verify(&path).unwrap();
+    assert_eq!(v.broken_at, None);
+    assert_eq!(v.records, 200);
+}

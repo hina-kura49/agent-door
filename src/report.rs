@@ -96,9 +96,41 @@ pub fn one_line(rec: &Value, color: bool) -> String {
             out
         }
         "proxy_start" => format!(
-            "{ts} ---- proxy started on {} (detect-only)",
-            rec["listen"].as_str().unwrap_or("?")
+            "{ts} ---- proxy started on {} ({})",
+            rec["listen"].as_str().unwrap_or("?"),
+            rec["mode"].as_str().unwrap_or("detect-only")
         ),
+        "decision" => {
+            let allowed = rec["allowed"].as_bool().unwrap_or(false);
+            let verdict = match (allowed, color) {
+                (true, true) => "\x1b[32mALLOWED\x1b[0m",
+                (true, false) => "ALLOWED",
+                (false, true) => "\x1b[1;31mBLOCKED\x1b[0m",
+                (false, false) => "BLOCKED",
+            };
+            let dir = if rec["direction"] == "inbound" {
+                "←"
+            } else {
+                "→"
+            };
+            let what = rec["detectors"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|d| d.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            format!(
+                "{ts} {verdict} {dir} {} {} {}  ({}; {what})  by {}",
+                rec["host"].as_str().unwrap_or("?"),
+                rec["method"].as_str().unwrap_or(""),
+                rec["path"].as_str().unwrap_or(""),
+                rec["how"].as_str().unwrap_or(""),
+                who(rec)
+            )
+        }
         other => format!("{ts} {other}"),
     }
 }

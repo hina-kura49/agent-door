@@ -23,8 +23,42 @@ pub struct AuditLog {
 
 struct State {
     file: File,
-    prev: String,
-    seq: u64,
+}
+
+/// Exclusive advisory lock on the log file for the duration of one append,
+/// so several bansho processes (a `serve`, private `run` proxies, `mcp`
+/// wrappers) can share one chain without forking it.
+struct FileLock<'a>(&'a File);
+
+impl<'a> FileLock<'a> {
+    fn new(f: &'a File) -> std::io::Result<FileLock<'a>> {
+        use std::os::fd::AsRawFd;
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(FileLock(f))
+    }
+}
+
+impl Drop for FileLock<'_> {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+/// `prev` hash and `seq` for the next record, from the file's last line.
+fn tail_state(path: &Path) -> Result<(String, u64)> {
+    Ok(match last_line(path)? {
+        Some(l) => {
+            let seq = serde_json::from_str::<Value>(&l)
+                .ok()
+                .and_then(|v| v.get("seq")?.as_u64())
+                .unwrap_or(0);
+            (line_hash(&l), seq)
+        }
+        None => (GENESIS.to_string(), 0),
+    })
 }
 
 pub fn line_hash(line: &str) -> String {
@@ -65,16 +99,6 @@ impl AuditLog {
         if let Some(dir) = path.parent() {
             crate::ca::ensure_dir(dir)?;
         }
-        let (prev, seq) = match last_line(path)? {
-            Some(l) => {
-                let seq = serde_json::from_str::<Value>(&l)
-                    .ok()
-                    .and_then(|v| v.get("seq")?.as_u64())
-                    .unwrap_or(0);
-                (line_hash(&l), seq)
-            }
-            None => (GENESIS.to_string(), 0),
-        };
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -83,17 +107,20 @@ impl AuditLog {
             .with_context(|| format!("open {}", path.display()))?;
         Ok(AuditLog {
             path: path.to_path_buf(),
-            inner: Mutex::new(State { file, prev, seq }),
+            inner: Mutex::new(State { file }),
         })
     }
 
     /// Append one record. `fields` must be a JSON object; `v`, `seq`, `ts`
     /// and `prev` are added here.
     pub fn append(&self, event: &str, fields: Value) -> Result<Value> {
-        let mut st = self.inner.lock().unwrap();
+        let st = self.inner.lock().unwrap();
+        let _lock = FileLock::new(&st.file)?;
+        // Another process may have appended since our last write.
+        let (prev, seq) = tail_state(&self.path)?;
         let mut obj = Map::new();
         obj.insert("v".into(), 1.into());
-        obj.insert("seq".into(), (st.seq + 1).into());
+        obj.insert("seq".into(), (seq + 1).into());
         obj.insert(
             "ts".into(),
             chrono::Utc::now()
@@ -106,13 +133,12 @@ impl AuditLog {
                 obj.insert(k, v);
             }
         }
-        obj.insert("prev".into(), st.prev.clone().into());
+        obj.insert("prev".into(), prev.into());
         let rec = Value::Object(obj);
         let line = serde_json::to_string(&rec)?;
-        st.file.write_all(format!("{line}\n").as_bytes())?;
-        st.file.flush()?;
-        st.prev = line_hash(&line);
-        st.seq += 1;
+        let mut f = &st.file;
+        f.write_all(format!("{line}\n").as_bytes())?;
+        f.flush()?;
         Ok(rec)
     }
 }

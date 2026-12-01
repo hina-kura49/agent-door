@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use bansho::{audit, ca, proxy, report};
+use bansho::{ask, audit, ca, mcp, proxy, report};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
@@ -12,7 +12,7 @@ const DEFAULT_PORT: u16 = 8877;
 #[command(
     name = "bansho",
     version,
-    about = "Detect-only firewall for AI agents on macOS (phase 1: logs, never blocks)"
+    about = "Local firewall for AI agents on macOS: logs what they send and pull in, and with --ask holds risky traffic until you decide"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -33,6 +33,13 @@ enum Cmd {
         /// Tunnel this host without inspection (repeatable).
         #[arg(long = "no-mitm", value_name = "HOST")]
         no_mitm: Vec<String>,
+        /// Ask mode: hold risky traffic (secrets, injections, big uploads to
+        /// new hosts) and ask in a dialog: Block / Allow this session / Always allow.
+        #[arg(long)]
+        ask: bool,
+        /// Seconds to wait for an answer before blocking.
+        #[arg(long, default_value_t = 60)]
+        ask_timeout: u64,
     },
     /// Run one command with its traffic routed through bansho.
     ///
@@ -51,8 +58,41 @@ enum Cmd {
         /// Print findings to stderr while the command runs.
         #[arg(long)]
         echo: bool,
+        /// Ask mode: hold risky traffic (secrets, injections, big uploads to
+        /// new hosts) and ask in a dialog: Block / Allow this session / Always allow.
+        #[arg(long)]
+        ask: bool,
+        /// Seconds to wait for an answer before blocking.
+        #[arg(long, default_value_t = 60)]
+        ask_timeout: u64,
         #[arg(trailing_var_arg = true, required = true, allow_hyphen_values = true)]
         command: Vec<String>,
+    },
+    /// Wrap a local (stdio) MCP server: check tool calls, tool results and
+    /// tool descriptions. Use it in your agent's MCP config, e.g.
+    /// `claude mcp add github -- bansho mcp --name github -- npx -y @modelcontextprotocol/server-github`
+    Mcp {
+        /// Server name for the log and dialogs (default: command name).
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, default_value_t = DEFAULT_PORT)]
+        port: u16,
+        #[arg(long)]
+        notify: bool,
+        /// Ask mode: hold risky traffic (secrets, injections, big uploads to
+        /// new hosts) and ask in a dialog: Block / Allow this session / Always allow.
+        #[arg(long)]
+        ask: bool,
+        /// Seconds to wait for an answer before blocking.
+        #[arg(long, default_value_t = 60)]
+        ask_timeout: u64,
+        #[arg(trailing_var_arg = true, required = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// List the "Always allow" rules (or remove them all with --clear).
+    Rules {
+        #[arg(long)]
+        clear: bool,
     },
     /// Print `export` lines for a shell that should use a running `bansho serve`.
     Env {
@@ -94,6 +134,35 @@ fn audit_path() -> PathBuf {
     data_dir().join("audit.jsonl")
 }
 
+fn asker(ask: bool, timeout: u64) -> Option<std::sync::Arc<dyn ask::Asker>> {
+    ask.then(|| ask::default_asker(Duration::from_secs(timeout)))
+}
+
+/// Proxy port to use: a running `bansho serve` on `port`, else a private
+/// proxy started in this process (kept alive by the returned handle).
+async fn ensure_proxy(
+    port: u16,
+    ask: bool,
+    ask_timeout: u64,
+    notify: bool,
+    echo: bool,
+) -> Result<(u16, Option<proxy::Running>)> {
+    if let Some(mode) = bansho_listening(port) {
+        if ask && mode != "ask" {
+            eprintln!(
+                "bansho: note: the running `bansho serve` on {port} is in {mode} mode; restart it with --ask to hold traffic"
+            );
+        }
+        return Ok((port, None));
+    }
+    let mut cfg = proxy::Config::new(([127, 0, 0, 1], 0).into(), data_dir());
+    cfg.notify = notify;
+    cfg.echo = echo;
+    cfg.asker = asker(ask, ask_timeout);
+    let r = proxy::start(cfg).await?;
+    Ok((r.addr.port(), Some(r)))
+}
+
 fn use_color() -> bool {
     std::env::var_os("NO_COLOR").is_none() && unsafe { libc::isatty(1) } == 1
 }
@@ -118,21 +187,26 @@ fn proxy_url(port: u16, label: &str) -> String {
     format!("http://{label}:x@127.0.0.1:{port}")
 }
 
-/// Is a bansho proxy answering on this port?
-fn bansho_listening(port: u16) -> bool {
+/// Is a bansho proxy answering on this port? Returns its mode.
+fn bansho_listening(port: u16) -> Option<String> {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
-        return false;
-    };
+    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_millis(800)));
-    if s.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-        .is_err()
-    {
-        return false;
-    }
+    s.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .ok()?;
     let mut buf = String::new();
     let _ = s.read_to_string(&mut buf);
-    buf.contains("bansho is running")
+    if !buf.contains("bansho is running") {
+        return None;
+    }
+    Some(
+        if buf.contains("mode=ask") {
+            "ask"
+        } else {
+            "detect"
+        }
+        .to_string(),
+    )
 }
 
 fn child_env(port: u16, label: &str, ca: &ca::Ca) -> Vec<(String, String)> {
@@ -148,6 +222,11 @@ fn child_env(port: u16, label: &str, ca: &ca::Ca) -> Vec<(String, String)> {
         ("no_proxy".into(), "localhost,127.0.0.1,::1".into()),
         // Node (Claude Code and most JS agents): adds to the built-in roots.
         ("NODE_EXTRA_CA_CERTS".into(), ca_pem),
+        // Node 24+ fetch() ignores HTTPS_PROXY unless this is set (Gemini
+        // CLI and other agents built on plain fetch).
+        ("NODE_USE_ENV_PROXY".into(), "1".into()),
+        // Codex CLI's own setting for an extra CA bundle.
+        ("CODEX_CA_CERTIFICATE".into(), bundle.clone()),
         // Tools that replace their trust store: our CA + system roots.
         ("SSL_CERT_FILE".into(), bundle.clone()),
         ("CURL_CA_BUNDLE".into(), bundle.clone()),
@@ -173,20 +252,28 @@ async fn main() -> Result<()> {
             port,
             notify,
             no_mitm,
+            ask,
+            ask_timeout,
         } => {
             let mut cfg = proxy::Config::new(([127, 0, 0, 1], port).into(), data_dir());
             cfg.notify = notify;
             cfg.no_mitm = no_mitm;
             cfg.echo = true;
+            cfg.asker = asker(ask, ask_timeout);
             let running = proxy::start(cfg).await?;
+            let mode = if ask {
+                "ask mode: risky traffic is held until you answer"
+            } else {
+                "detect-only: traffic is logged, never blocked"
+            };
             eprintln!(
-                "bansho {} listening on {} (detect-only: traffic is logged, never blocked)\n\
+                "bansho {} listening on {} ({mode})\n\
                  audit log: {}\n\
                  opt a command in:  bansho run -- <command>\n\
                  opt a shell in:    eval \"$(bansho env)\"   (undo: open a new shell)\n",
                 env!("CARGO_PKG_VERSION"),
                 running.addr,
-                running.state.audit.path.display()
+                running.state.rec.audit.path.display()
             );
             tokio::select! {
                 _ = running.task => {}
@@ -198,6 +285,8 @@ async fn main() -> Result<()> {
             notify,
             label,
             echo,
+            ask,
+            ask_timeout,
             command,
         } => {
             let label = clean_label(&label.unwrap_or_else(|| {
@@ -208,21 +297,16 @@ async fn main() -> Result<()> {
             let ca = ca::Ca::load_or_create(&dir)?;
             let before = audit::read_all(&audit_path()).map(|v| v.len()).unwrap_or(0);
 
-            let (port, _running) = if bansho_listening(port) {
-                (port, None)
-            } else {
-                let mut cfg = proxy::Config::new(([127, 0, 0, 1], 0).into(), dir.clone());
-                cfg.notify = notify;
-                cfg.echo = echo;
-                let r = proxy::start(cfg).await?;
-                (r.addr.port(), Some(r))
-            };
+            let (port, _running) = ensure_proxy(port, ask, ask_timeout, notify, echo).await?;
             if std::env::var_os("NODE_EXTRA_CA_CERTS").is_some() {
                 eprintln!(
                     "bansho: note: NODE_EXTRA_CA_CERTS was set; it is replaced for this command"
                 );
             }
-            eprintln!("bansho: session {label} via 127.0.0.1:{port} (detect-only)");
+            eprintln!(
+                "bansho: session {label} via 127.0.0.1:{port} ({})",
+                if ask { "ask mode" } else { "detect-only" }
+            );
             let mut child = tokio::process::Command::new(&command[0])
                 .args(&command[1..])
                 .envs(child_env(port, &label, &ca))
@@ -253,13 +337,73 @@ async fn main() -> Result<()> {
         Cmd::Env { port, label } => {
             let ca = ca::Ca::load_or_create(&data_dir())?;
             let label = clean_label(&label.unwrap_or_else(|| format!("shell-{}", random_suffix())));
-            if !bansho_listening(port) {
+            if bansho_listening(port).is_none() {
                 eprintln!(
                     "bansho: warning: nothing answering on 127.0.0.1:{port}; start `bansho serve` first"
                 );
             }
             for (k, v) in child_env(port, &label, &ca) {
                 println!("export {k}='{v}'");
+            }
+        }
+        Cmd::Mcp {
+            name,
+            port,
+            notify,
+            ask,
+            ask_timeout,
+            command,
+        } => {
+            // stdout is the MCP channel: only stderr for messages.
+            let label = clean_label(
+                &name.unwrap_or_else(|| command[0].rsplit('/').next().unwrap_or("mcp").to_string()),
+            );
+            let dir = data_dir();
+            let ca = ca::Ca::load_or_create(&dir)?;
+            let (port, _running) = ensure_proxy(port, ask, ask_timeout, notify, false).await?;
+            let code = mcp::run(mcp::McpConfig {
+                env: child_env(port, &format!("mcp-{label}"), &ca),
+                label,
+                command,
+                data_dir: dir,
+                asker: asker(ask, ask_timeout),
+                notify,
+            })
+            .await?;
+            std::process::exit(code);
+        }
+        Cmd::Rules { clear } => {
+            let path = data_dir().join("allow.txt");
+            if clear {
+                if path.exists() {
+                    std::fs::remove_file(&path)?;
+                }
+                println!("Removed all \"Always allow\" rules ({}).", path.display());
+            } else {
+                let rules = ask::load_rules(&path);
+                if rules.is_empty() {
+                    println!("No \"Always allow\" rules.");
+                }
+                let mut rules: Vec<_> = rules.into_iter().collect();
+                rules.sort();
+                for r in rules {
+                    let mut it = r.splitn(3, '|');
+                    let (det, hash, host) = (
+                        it.next().unwrap_or(""),
+                        it.next().unwrap_or(""),
+                        it.next().unwrap_or(""),
+                    );
+                    let hash = if hash.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" #{hash}")
+                    };
+                    println!("{host:<32} {}{hash}", ask::label(det));
+                }
+                println!(
+                    "\nFile: {} (edit it to remove single rules)",
+                    path.display()
+                );
             }
         }
         Cmd::Tail {
@@ -272,6 +416,10 @@ async fn main() -> Result<()> {
                 .context("--min must be info|low|medium|high")?;
             let color = use_color();
             let keep = |r: &serde_json::Value| -> bool {
+                let session_ok = session.as_ref().is_none_or(|s| r["session"] == s.as_str());
+                if r["event"] == "decision" {
+                    return session_ok;
+                }
                 if r["event"] != "finding" {
                     return false;
                 }

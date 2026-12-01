@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build Bansho.app (menu bar app). Usage: macos/build.sh [path/to/bansho]
+# If a bansho binary is given, it is bundled inside the app.
+set -eu
+cd "$(dirname "$0")"
+APP=build/Bansho.app
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13" \
+  BanshoApp.swift -o "$APP/Contents/MacOS/Bansho"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Bansho</string>
+  <key>CFBundleIdentifier</key><string>dev.bansho.menubar</string>
+  <key>CFBundleExecutable</key><string>Bansho</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHumanReadableCopyright</key><string>MIT</string>
+</dict></plist>
+PLIST
+if [ $# -ge 1 ]; then cp "$1" "$APP/Contents/Resources/bansho"; fi
+codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
+echo "built $APP"

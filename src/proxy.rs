@@ -1,14 +1,21 @@
 //! The local intercepting proxy.
 //!
-//! Phase 1 never blocks or modifies traffic: requests are forwarded as-is,
-//! responses stream back frame by frame, and all scanning runs on copies in
-//! background tasks after the bytes have been passed on.
+//! Detect mode (default) never blocks or modifies traffic: requests are
+//! forwarded as-is, responses stream back frame by frame, and all scanning
+//! runs on copies in background tasks after the bytes have been passed on.
+//!
+//! Ask mode (`--ask`) scans a request before forwarding it, and a text
+//! response from a non-LLM host before handing it to the agent. When a
+//! finding needs a decision (see [`crate::ask::needs_ask`]) the message is
+//! held until the user answers; a blocked message gets a 403 with an
+//! explanation instead.
 
+use crate::ask::{self, Asker, Gate, Question};
 use crate::attrib::{self, Attribution};
 use crate::audit::AuditLog;
 use crate::ca::Ca;
 use crate::detect::{Finding, Severity, short_hash};
-use crate::notify::Notifier;
+use crate::record::{Event, Recorder};
 use crate::scan;
 use anyhow::{Context as _, Result};
 use bytes::Bytes;
@@ -16,7 +23,7 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use http::header::{self, HeaderMap, HeaderValue};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Empty, Full};
+use http_body_util::{BodyExt, BodyStream, Empty, Full, StreamBody};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -53,6 +60,14 @@ pub struct Config {
     pub upstream_roots: Vec<CertificateDer<'static>>,
     /// Echo findings to stderr as they happen.
     pub echo: bool,
+    /// Ask mode: hold risky traffic and ask this asker. `None`: detect only.
+    pub asker: Option<Arc<dyn Asker>>,
+}
+
+impl std::fmt::Debug for dyn Asker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Asker")
+    }
 }
 
 impl Config {
@@ -64,6 +79,7 @@ impl Config {
             no_mitm: Vec::new(),
             upstream_roots: Vec::new(),
             echo: false,
+            asker: None,
         }
     }
 }
@@ -71,12 +87,11 @@ impl Config {
 pub struct State {
     pub cfg: Config,
     pub ca: Ca,
-    pub audit: AuditLog,
+    pub rec: Recorder,
+    pub gate: Option<Gate>,
     client: Client<HttpsConnector<HttpConnector>, ProxyBody>,
     known_hosts: Mutex<HashSet<String>>,
     known_hosts_path: PathBuf,
-    seen: Mutex<HashSet<String>>,
-    notifier: Notifier,
 }
 
 /// Hosts treated as already known on first run, so the "new destination"
@@ -152,20 +167,21 @@ pub async fn start(cfg: Config) -> Result<Running> {
         .await
         .with_context(|| format!("bind {}", cfg.listen))?;
     let addr = listener.local_addr()?;
-    let notifier = Notifier::new(cfg.notify);
+    let rec = Recorder::new(audit, cfg.notify, cfg.echo);
+    let gate = cfg.asker.clone().map(|a| Gate::new(a, &cfg.data_dir));
+    let mode = if gate.is_some() { "ask" } else { "detect-only" };
     let state = Arc::new(State {
         cfg,
         ca,
-        audit,
+        rec,
+        gate,
         client,
         known_hosts: Mutex::new(known),
         known_hosts_path,
-        seen: Mutex::new(HashSet::new()),
-        notifier,
     });
-    state.audit.append(
+    state.rec.audit.append(
         "proxy_start",
-        json!({"listen": addr.to_string(), "ca_sha256": state.ca.fingerprint(), "version": env!("CARGO_PKG_VERSION"), "mode": "detect-only"}),
+        json!({"listen": addr.to_string(), "ca_sha256": state.ca.fingerprint(), "version": env!("CARGO_PKG_VERSION"), "mode": mode}),
     )?;
 
     let st = state.clone();
@@ -298,9 +314,16 @@ async fn outer(req: Request<Incoming>, conn: Conn) -> Result<Response<ProxyBody>
         let (scheme, auth) = (scheme.to_string(), auth.to_string());
         return Ok(forward(req, conn, scheme, auth).await);
     }
+    let mode = if conn.state.gate.is_some() {
+        "ask"
+    } else {
+        "detect"
+    };
     Ok(text_response(
         StatusCode::OK,
-        "bansho is running (detect-only AI agent proxy). Use it as HTTPS_PROXY, e.g. `bansho run -- <command>`.\n",
+        &format!(
+            "bansho is running (AI agent proxy, mode={mode}). Use it as HTTPS_PROXY, e.g. `bansho run -- <command>`.\n"
+        ),
     ))
 }
 
@@ -362,18 +385,14 @@ async fn tunnel(up: hyper::upgrade::Upgraded, authority: String, conn: Conn) {
                 reasons: vec!["client rejected the bansho certificate; traffic to this host was not inspected".into()],
                 score: None,
             };
-            report(
-                &conn,
-                "outbound",
-                &Meta {
-                    host: host.clone(),
-                    method: "CONNECT".into(),
-                    path: String::new(),
-                    status: None,
-                },
-                vec![f],
-            )
-            .await;
+            let meta = Meta {
+                host: host.clone(),
+                method: "CONNECT".into(),
+                path: String::new(),
+                status: None,
+            };
+            let ev = event(&conn, "outbound", &meta).await;
+            state.rec.findings(&ev, vec![f], false);
             return;
         }
     };
@@ -516,12 +535,41 @@ async fn forward(
     strip_hop_by_hop(&mut parts.headers, is_upgrade);
     parts.uri = uri;
 
-    // Scan the outbound copy in the background; forwarding does not wait.
-    {
-        let (conn, meta, body, pq) = (conn.clone(), meta.clone(), body.clone(), pq.clone());
-        let ct = content_type.clone();
+    let out = Outgoing {
+        meta: meta.clone(),
+        path_and_query: pq.clone(),
+        content_type: content_type.clone(),
+        content_encoding,
+        body: body.clone(),
+        expected,
+    };
+    if state.gate.is_some() {
+        // Ask mode: decide before anything leaves.
+        let (findings, new_host) = outbound_findings(&out, &state).await;
+        let ev = event(&conn, "outbound", &meta).await;
+        let decision = ask_about(&conn, &ev, "http", &findings).await;
+        let allowed = decision.as_ref().is_none_or(|d| d.allowed);
+        if allowed && new_host {
+            state.mark_host(&meta.host);
+        }
+        state.rec.findings(&ev, findings, decision.is_none());
+        if let Some(d) = &decision {
+            state.rec.decision(&ev, d);
+            if !d.allowed {
+                return blocked_response(&host, "outbound", &d.detectors, d.how);
+            }
+        }
+    } else {
+        // Detect mode: scan the copy in the background; forwarding does not wait.
+        let conn = conn.clone();
         tokio::spawn(async move {
-            analyze_outbound(conn, meta, pq, ct, content_encoding, body, expected).await
+            let state = conn.state.clone();
+            let (findings, new_host) = outbound_findings(&out, &state).await;
+            if new_host {
+                state.mark_host(&out.meta.host);
+            }
+            let ev = event(&conn, "outbound", &out.meta).await;
+            state.rec.findings(&ev, findings, true);
         });
     }
 
@@ -561,9 +609,63 @@ async fn forward(
         .map(str::to_string);
     let inspect =
         meta.method != "HEAD" && !scan::is_llm_host(&host) && scan::inbound_scannable(&rct);
+    let mut meta = meta.clone();
+    meta.status = Some(rparts.status.as_u16());
+
+    if inspect && state.gate.is_some() && !rct.contains("event-stream") {
+        // Ask mode: read the response (bounded) before the agent sees it.
+        let mut rbody = rbody;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut complete = false;
+        while buf.len() <= INBOUND_COPY_CAP {
+            match rbody.frame().await {
+                Some(Ok(fr)) => {
+                    if let Ok(d) = fr.into_data() {
+                        buf.extend_from_slice(&d);
+                    }
+                }
+                Some(Err(e)) => {
+                    return text_response(
+                        StatusCode::BAD_GATEWAY,
+                        &format!("bansho: reading response from {host} failed: {e}"),
+                    );
+                }
+                None => {
+                    complete = true;
+                    break;
+                }
+            }
+        }
+        if !complete {
+            // Too large to hold: pass it on, scan the first part in the background.
+            let prefix = Bytes::from(buf.clone());
+            let conn2 = conn.clone();
+            tokio::spawn(async move { analyze_inbound(conn2, meta, rct, renc, buf, true).await });
+            let head = futures::stream::once(async move { Ok(Frame::data(prefix)) });
+            let rest = BodyStream::new(rbody);
+            use futures::StreamExt;
+            return Response::from_parts(rparts, BodyExt::boxed(StreamBody::new(head.chain(rest))));
+        }
+        let host2 = host.clone();
+        let (ct2, enc2, buf2) = (rct.clone(), renc.clone(), buf.clone());
+        let findings = tokio::task::spawn_blocking(move || {
+            scan::scan_inbound(&host2, &ct2, enc2.as_deref(), &buf2)
+        })
+        .await
+        .unwrap_or_default();
+        let ev = event(&conn, "inbound", &meta).await;
+        let decision = ask_about(&conn, &ev, "http", &findings).await;
+        state.rec.findings(&ev, findings, decision.is_none());
+        if let Some(d) = &decision {
+            state.rec.decision(&ev, d);
+            if !d.allowed {
+                return blocked_response(&host, "inbound", &d.detectors, d.how);
+            }
+        }
+        return Response::from_parts(rparts, full(buf));
+    }
+
     let body = if inspect {
-        let mut meta = meta.clone();
-        meta.status = Some(rparts.status.as_u16());
         let conn = conn.clone();
         TeeBody::new(
             rbody,
@@ -578,6 +680,96 @@ async fn forward(
         rbody.boxed()
     };
     Response::from_parts(rparts, body)
+}
+
+/// A request about to leave, as needed for scanning.
+struct Outgoing {
+    meta: Meta,
+    path_and_query: String,
+    content_type: String,
+    content_encoding: Option<String>,
+    body: Bytes,
+    expected: Vec<String>,
+}
+
+async fn event(conn: &Conn, direction: &'static str, meta: &Meta) -> Event {
+    let session = conn.session.lock().unwrap().clone();
+    let process = conn.attrib.clone().await;
+    Event {
+        direction,
+        host: meta.host.clone(),
+        method: meta.method.clone(),
+        path: meta.path.clone(),
+        status: meta.status,
+        session,
+        process,
+    }
+}
+
+async fn ask_about(
+    conn: &Conn,
+    ev: &Event,
+    channel: &'static str,
+    findings: &[Finding],
+) -> Option<ask::Decision> {
+    let gate = conn.state.gate.as_ref()?;
+    let q = Question {
+        direction: ev.direction,
+        host: ev.host.clone(),
+        who: ev.who(),
+        channel,
+        findings: findings.to_vec(),
+    };
+    gate.decide(q, ev.session.as_deref()).await
+}
+
+/// What a blocked client gets instead of the real request/response.
+fn blocked_response(
+    host: &str,
+    direction: &str,
+    detectors: &[String],
+    how: &str,
+) -> Response<ProxyBody> {
+    let what = detectors
+        .iter()
+        .map(|d| ask::label_en(d))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let why = match how {
+        "timeout" => " (no answer in time)",
+        "no_dialog" => " (no dialog could be shown)",
+        "remembered_block" => " (blocked earlier in this session)",
+        _ => "",
+    };
+    let msg = if direction == "outbound" {
+        format!(
+            "bansho blocked this request to {host}: it contained {what}{why}. \
+             If the value is part of the conversation, start a new conversation without it. \
+             See `bansho tail` for details."
+        )
+    } else {
+        format!(
+            "bansho withheld this response from {host}: {what}{why}. \
+             The content looked like instructions aimed at an AI agent, so it was not passed on. \
+             See `bansho tail` for details."
+        )
+    };
+    let mut r = if scan::is_llm_host(host) {
+        // LLM clients show API error messages to the user.
+        let body = json!({"type": "error", "error": {"type": "permission_error", "message": msg}});
+        let mut r = Response::new(full(body.to_string()));
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        r
+    } else {
+        text_response(StatusCode::FORBIDDEN, &msg)
+    };
+    *r.status_mut() = StatusCode::FORBIDDEN;
+    r.headers_mut()
+        .insert("x-bansho", HeaderValue::from_static("blocked"));
+    r
 }
 
 fn header_str(h: &HeaderMap, name: header::HeaderName) -> String {
@@ -658,18 +850,15 @@ impl Drop for TeeBody {
     }
 }
 
-async fn analyze_outbound(
-    conn: Conn,
-    meta: Meta,
-    path_and_query: String,
-    content_type: String,
-    content_encoding: Option<String>,
-    body: Bytes,
-    expected: Vec<String>,
-) {
-    let host = meta.host.clone();
-    let body2 = body.clone();
-    let pq = path_and_query.clone();
+/// Scan an outgoing request. Returns the findings and whether the host is
+/// new (not yet marked as known; the caller marks it once it is let through).
+async fn outbound_findings(out: &Outgoing, state: &State) -> (Vec<Finding>, bool) {
+    let host = out.meta.host.clone();
+    let body2 = out.body.clone();
+    let pq = out.path_and_query.clone();
+    let ct = out.content_type.clone();
+    let enc = out.content_encoding.clone();
+    let expected = out.expected.clone();
     let mut findings = tokio::task::spawn_blocking(move || {
         let query = pq
             .split_once('?')
@@ -678,8 +867,8 @@ async fn analyze_outbound(
         scan::scan_outbound(&scan::Outbound {
             host: &host,
             query: query.as_deref(),
-            content_type: &content_type,
-            content_encoding: content_encoding.as_deref(),
+            content_type: &ct,
+            content_encoding: enc.as_deref(),
             body: &body2,
             expected: &expected,
         })
@@ -687,9 +876,10 @@ async fn analyze_outbound(
     .await
     .unwrap_or_default();
 
-    let sends_data = !body.is_empty() || path_and_query.contains('?');
-    if sends_data && conn.state.mark_host(&meta.host) {
-        let severity = if body.len() >= 4096 {
+    let sends_data = !out.body.is_empty() || out.path_and_query.contains('?');
+    let new_host = sends_data && !state.is_known(&out.meta.host);
+    if new_host {
+        let severity = if out.body.len() >= 4096 {
             Severity::Medium
         } else {
             Severity::Low
@@ -697,14 +887,18 @@ async fn analyze_outbound(
         findings.push(Finding {
             detector: "egress.new_destination".into(),
             severity,
-            preview: format!("{} bytes to {} (first time seen)", body.len(), meta.host),
-            sha256: short_hash(&meta.host),
+            preview: format!(
+                "{} bytes to {} (first time seen)",
+                out.body.len(),
+                out.meta.host
+            ),
+            sha256: short_hash(&out.meta.host),
             location: String::new(),
             reasons: vec![],
             score: None,
         });
     }
-    report(&conn, "outbound", &meta, findings).await;
+    (findings, new_host)
 }
 
 async fn analyze_inbound(
@@ -731,11 +925,19 @@ async fn analyze_inbound(
             ));
         }
     }
-    report(&conn, "inbound", &meta, findings).await;
+    let ev = event(&conn, "inbound", &meta).await;
+    conn.state.rec.findings(&ev, findings, true);
 }
 
 impl State {
-    /// Returns true the first time a host is seen (and remembers it).
+    fn is_known(&self, host: &str) -> bool {
+        self.known_hosts
+            .lock()
+            .unwrap()
+            .contains(&host.to_ascii_lowercase())
+    }
+
+    /// Remember a host as known (returns true if it was new).
     fn mark_host(&self, host: &str) -> bool {
         let h = host.to_ascii_lowercase();
         let mut k = self.known_hosts.lock().unwrap();
@@ -752,70 +954,5 @@ impl State {
             let _ = writeln!(f, "{h}");
         }
         true
-    }
-
-    /// Drop findings already reported (LLM requests resend the whole
-    /// conversation every turn).
-    fn dedupe(&self, host: &str, findings: &mut Vec<Finding>) {
-        let mut seen = self.seen.lock().unwrap();
-        if seen.len() > 200_000 {
-            seen.clear();
-        }
-        findings.retain(|f| seen.insert(format!("{}|{}|{}", f.detector, f.sha256, host)));
-    }
-}
-
-async fn report(conn: &Conn, direction: &str, meta: &Meta, mut findings: Vec<Finding>) {
-    let state = &conn.state;
-    state.dedupe(&meta.host, &mut findings);
-    if findings.is_empty() {
-        return;
-    }
-    findings.sort_by_key(|f| std::cmp::Reverse(f.severity));
-    let max = findings[0].severity;
-    let process = conn.attrib.clone().await;
-    let session = conn.session.lock().unwrap().clone();
-    let rec = json!({
-        "direction": direction,
-        "severity": max,
-        "host": meta.host,
-        "method": meta.method,
-        "path": meta.path,
-        "status": meta.status,
-        "session": session,
-        "process": process,
-        "findings": findings,
-    });
-    match state.audit.append("finding", rec.clone()) {
-        Ok(full) => {
-            if state.cfg.echo {
-                eprintln!(
-                    "{}",
-                    crate::report::one_line(&full, unsafe { libc::isatty(2) } == 1)
-                );
-            }
-        }
-        Err(e) => eprintln!("bansho: audit write failed: {e}"),
-    }
-    if max >= Severity::High {
-        let what = findings
-            .iter()
-            .filter(|f| f.severity >= Severity::High)
-            .map(|f| f.detector.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let who = process
-            .agent
-            .clone()
-            .or_else(|| process.chain.first().map(|p| p.name.clone()))
-            .unwrap_or_else(|| "?".into());
-        let arrow = if direction == "outbound" {
-            "→"
-        } else {
-            "←"
-        };
-        state
-            .notifier
-            .notify(&what.to_string(), &format!("{who} {arrow} {}", meta.host));
     }
 }
