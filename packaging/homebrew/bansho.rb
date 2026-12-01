@@ -4,8 +4,8 @@
 class Bansho < Formula
   desc "Local firewall for AI coding agents: catches leaked secrets and prompt injection"
   homepage "https://github.com/hina-kura49/bansho"
-  url "https://github.com/hina-kura49/bansho/archive/refs/tags/v0.2.0.tar.gz"
-  sha256 "0223a4638a8d887289f87abb4416d6d9598eeaa6b4a365300034a07f1a71844c"
+  url "https://github.com/hina-kura49/bansho/archive/refs/tags/v0.3.0.tar.gz"
+  sha256 "6f0f63cc5caa73685e9e8d76bd4a3b188f5320c7b1ecdf2c01cf31c630dc29a2"
   license "MIT"
   head "https://github.com/hina-kura49/bansho.git", branch: "master"
 
