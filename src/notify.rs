@@ -29,7 +29,7 @@ impl Notifier {
             *last = Some(Instant::now());
         }
         // Pass text via argv, not by splicing it into the script source.
-        let script = "on run argv\ndisplay notification (item 2 of argv) with title \"bansho\" subtitle (item 1 of argv)\nend run";
+        let script = "on run argv\ndisplay notification (item 2 of argv) with title \"agent-door\" subtitle (item 1 of argv)\nend run";
         let _ = std::process::Command::new("/usr/bin/osascript")
             .args(["-e", script, title, body])
             .stdout(std::process::Stdio::null())

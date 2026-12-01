@@ -346,7 +346,9 @@ mod tests {
         let port = c.local_addr().unwrap().port();
         let me = std::process::id() as i32;
         assert!(sys::has_local_port(me, port));
-        assert!(!sys::has_local_port(me, port.wrapping_add(1)) || port == u16::MAX);
+        // Port 1 is privileged, so no socket of ours can use it (port + 1 could
+        // belong to another test running in parallel).
+        assert!(!sys::has_local_port(me, 1));
     }
 
     #[test]

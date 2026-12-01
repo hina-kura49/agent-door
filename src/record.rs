@@ -87,7 +87,7 @@ impl Recorder {
                     );
                 }
             }
-            Err(e) => eprintln!("bansho: audit write failed: {e}"),
+            Err(e) => eprintln!("agent-door: audit write failed: {e}"),
         }
     }
 

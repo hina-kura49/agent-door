@@ -1,7 +1,7 @@
 //! End-to-end: a local HTTPS server, the proxy in front of it, and clients
 //! (reqwest in-process, curl as a separate process for attribution).
 
-use bansho::proxy;
+use agent_door::proxy;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::Frame;
@@ -107,7 +107,7 @@ async fn start_upstream() -> (u16, CertificateDer<'static>) {
 async fn wait_for(log: &Path, pred: impl Fn(&Value) -> bool) -> Value {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        for r in bansho::audit::read_all(log).unwrap() {
+        for r in agent_door::audit::read_all(log).unwrap() {
             if pred(&r) {
                 return r;
             }
@@ -244,7 +244,7 @@ async fn proxy_end_to_end() {
     assert_eq!(rec["process"]["chain"][0]["name"], "curl", "{rec}");
 
     // 5. The hash chain is intact.
-    let v = bansho::audit::verify(&log).unwrap();
+    let v = agent_door::audit::verify(&log).unwrap();
     assert!(v.broken_at.is_none());
     assert!(v.records >= 4);
 }
@@ -253,7 +253,7 @@ async fn proxy_end_to_end() {
 /// Block, replaced with a 403 that explains why. Clean traffic passes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ask_mode_blocks_and_allows() {
-    use bansho::ask::{Answer, FixedAsker};
+    use agent_door::ask::{Answer, FixedAsker};
     let _ = rustls::crypto::ring::default_provider().install_default();
     let home = tempfile::tempdir().unwrap();
     let (up_port, up_ca) = start_upstream().await;
@@ -290,8 +290,8 @@ async fn ask_mode_blocks_and_allows() {
         .await
         .unwrap();
     assert_eq!(r.status(), 403);
-    assert_eq!(r.headers()["x-bansho"], "blocked");
-    assert!(r.text().await.unwrap().contains("bansho blocked"));
+    assert_eq!(r.headers()["x-agent-door"], "blocked");
+    assert!(r.text().await.unwrap().contains("agent-door blocked"));
     let rec = wait_for(&log, |r| {
         r["event"] == "decision" && r["direction"] == "outbound"
     })
@@ -321,7 +321,7 @@ async fn ask_mode_blocks_and_allows() {
     assert_eq!(r.status(), 200);
     assert!(r.chunk().await.unwrap().is_some());
 
-    let v = bansho::audit::verify(&log).unwrap();
+    let v = agent_door::audit::verify(&log).unwrap();
     assert!(v.broken_at.is_none());
 }
 
@@ -336,7 +336,7 @@ fn concurrent_writers_keep_the_chain() {
             std::thread::spawn(move || {
                 // Separate AuditLog instances = separate file handles, like
                 // separate processes.
-                let log = bansho::audit::AuditLog::open(&p).unwrap();
+                let log = agent_door::audit::AuditLog::open(&p).unwrap();
                 for j in 0..50 {
                     log.append("test", serde_json::json!({"w": i, "j": j}))
                         .unwrap();
@@ -347,7 +347,7 @@ fn concurrent_writers_keep_the_chain() {
     for h in handles {
         h.join().unwrap();
     }
-    let v = bansho::audit::verify(&path).unwrap();
+    let v = agent_door::audit::verify(&path).unwrap();
     assert_eq!(v.broken_at, None);
     assert_eq!(v.records, 200);
 }

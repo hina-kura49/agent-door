@@ -1,4 +1,4 @@
-//! `bansho scan`: a local check-up of the AI agents set up on this Mac.
+//! `agent-door scan`: a local check-up of the AI agents set up on this Mac.
 //!
 //! Reads agent and MCP config files, instruction files and skills, and
 //! reports risky settings. Nothing is executed (MCP servers are not started)
@@ -234,13 +234,13 @@ impl Checkup {
         self.secrets_in(agent, place, name, &values);
 
         if command.is_empty() {
-            // Remote servers go through the HTTP(S) proxy, not `bansho mcp`.
+            // Remote servers go through the HTTP(S) proxy, not `agent-door mcp`.
             return;
         }
         self.r.mcp_servers += 1;
-        // Wrapped by `bansho mcp`?
+        // Wrapped by `agent-door mcp`?
         let (watched, real): (bool, Vec<String>) =
-            if base(&command) == "bansho" && args.first().map(String::as_str) == Some("mcp") {
+            if base(&command) == "agent-door" && args.first().map(String::as_str) == Some("mcp") {
                 let rest = args
                     .iter()
                     .position(|a| a == "--")
@@ -269,10 +269,10 @@ impl Checkup {
                 agent,
                 place,
                 m(
-                    &format!("MCP サーバー「{name}」は bansho の見張りの外です"),
-                    &format!("MCP server \"{name}\" is not watched by bansho"),
+                    &format!("MCP サーバー「{name}」は agent-door の見張りの外です"),
+                    &format!("MCP server \"{name}\" is not watched by agent-door"),
                 ),
-                format!("bansho mcp --ask --name {name} -- {line}"),
+                format!("agent-door mcp --ask --name {name} -- {line}"),
             );
         }
         if let Some(pkg) = unpinned_package(&real) {
@@ -877,7 +877,7 @@ mod tests {
                 "mcpServers": {
                     "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
                                "env": {"GITHUB_TOKEN": key}},
-                    "safe": {"command": "bansho", "args": ["mcp", "--name", "safe", "--", "npx", "-y", "x@1.0.0"]}
+                    "safe": {"command": "agent-door", "args": ["mcp", "--name", "safe", "--", "npx", "-y", "x@1.0.0"]}
                 }
             })
             .to_string(),

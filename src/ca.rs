@@ -29,12 +29,27 @@ pub struct Ca {
 }
 
 pub fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("BANSHO_HOME") {
+    if let Some(d) = std::env::var_os("AGENT_DOOR_HOME").or_else(|| std::env::var_os("BANSHO_HOME"))
+    {
         return PathBuf::from(d);
     }
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("bansho")
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("agent-door");
+    migrate_old_dir(&base.join("bansho"), &dir);
+    dir
+}
+
+/// The project was called `bansho` until 0.4.0: move its folder (CA, log
+/// chain, rules) to the new name once, so nothing has to be set up again.
+fn migrate_old_dir(old: &Path, new: &Path) {
+    if new.exists() || !old.is_dir() {
+        return;
+    }
+    if fs::rename(old, new).is_ok() {
+        // Old CA bundle paths in long-running shells keep working.
+        let _ = std::os::unix::fs::symlink(new, old);
+        eprintln!("agent-door: moved {} to {}", old.display(), new.display());
+    }
 }
 
 pub fn ensure_dir(dir: &Path) -> Result<()> {
@@ -92,10 +107,10 @@ impl Ca {
             let mut params = CertificateParams::default();
             let mut dn = DistinguishedName::new();
             let user = std::env::var("USER").unwrap_or_else(|_| "local".into());
-            dn.push(DnType::CommonName, format!("bansho local CA ({user})"));
+            dn.push(DnType::CommonName, format!("agent-door local CA ({user})"));
             dn.push(
                 DnType::OrganizationName,
-                "bansho (local only, do not trust system-wide)",
+                "agent-door (local only, do not trust system-wide)",
             );
             params.distinguished_name = dn;
             params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
@@ -203,8 +218,8 @@ pub fn pem_to_der(pem: &str) -> Result<CertificateDer<'static>> {
 pub fn trust_instructions(ca: &Ca) -> String {
     format!(
         "CA certificate: {cert}\nSHA-256: {fp}\n\n\
-bansho never installs this CA anywhere. Per-process opt-in is the default:\n  \
-bansho run -- <command>        (sets HTTPS_PROXY + NODE_EXTRA_CA_CERTS for that command only)\n\n\
+agent-door never installs this CA anywhere. Per-process opt-in is the default:\n  \
+agent-door run -- <command>        (sets HTTPS_PROXY + NODE_EXTRA_CA_CERTS for that command only)\n\n\
 If you really want other apps to trust it, add it to your *login* keychain yourself\n\
 (not System), and remove it when done:\n  \
 security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db {cert}\n  \

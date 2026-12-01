@@ -2,7 +2,7 @@
 //!
 //! Every record carries `prev`: the SHA-256 of the previous line's exact
 //! bytes. Editing or deleting a line in the middle breaks the chain, which
-//! `bansho verify` reports. (Truncating the tail is not detectable from the
+//! `agent-door verify` reports. (Truncating the tail is not detectable from the
 //! file alone; phase 2 plans external anchoring.)
 
 use anyhow::{Context, Result};
@@ -26,7 +26,7 @@ struct State {
 }
 
 /// Exclusive advisory lock on the log file for the duration of one append,
-/// so several bansho processes (a `serve`, private `run` proxies, `mcp`
+/// so several agent-door processes (a `serve`, private `run` proxies, `mcp`
 /// wrappers) can share one chain without forking it.
 struct FileLock<'a>(&'a File);
 

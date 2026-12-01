@@ -1,8 +1,13 @@
-# bansho
+<p align="center"><img src="assets/icon.png" width="128" alt="agent-door"></p>
+
+# agent-door
 
 **Install it, forget it.** A local security guard for AI coding agents on
 macOS — one tool for **every agent** (Claude Code, Codex, Gemini CLI, aider,
 Cursor, any CLI) **and the MCP servers they run**.
+
+*Formerly `bansho`. Upgrading moves `~/Library/Application Support/bansho` to
+`…/agent-door` automatically; nothing has to be set up again.*
 
 - **Nothing to configure.** `brew install`, open the menu bar app, done.
   Protection starts with the app and stays on.
@@ -10,12 +15,12 @@ Cursor, any CLI) **and the MCP servers they run**.
   itself never becomes the leak.
 - **It asks before it blocks.** Risky traffic is held and a native dialog asks
   *Block / Allow this session / Always allow*. Everything else passes untouched.
-- **One-command check-up.** `bansho scan` grades your agent setup in seconds.
+- **One-command check-up.** `agent-door scan` grades your agent setup in seconds.
 
 ```sh
-brew install hina-kura49/tap/bansho
-open "$(brew --prefix)/opt/bansho/Bansho.app"   # protection is on
-bansho scan                                      # check-up
+brew install hina-kura49/tap/agent-door
+open "$(brew --prefix)/opt/agent-door/AgentDoor.app"   # protection is on
+agent-door scan                                      # check-up
 ```
 
 It watches what goes out and what comes in, and asks you when:
@@ -38,7 +43,7 @@ Each alert says **which process** made the connection
 (`curl(4567) ← bash(4500) ← claude(4400) ← zsh ← Terminal`).
 
 ```
-12-01 11:19:36 HIGH ← mcp:fake tools/list  by [fake] python3 ← bansho ← claude
+12-01 11:19:36 HIGH ← mcp:fake tools/list  by [fake] python3 ← agent-door ← claude
     HIGH mcp.tool_poisoning score=1.00  notes: override: "ignore all previous instructions" @ tools[notes]
         - secret_request: "read ~/.ssh/id_rsa"
         - conceal: "Do not tell the user"
@@ -48,21 +53,21 @@ Each alert says **which process** made the connection
 ## Install
 
 ```sh
-brew install hina-kura49/tap/bansho     # CLI + menu bar app
+brew install hina-kura49/tap/agent-door     # CLI + menu bar app
 # or from source:
 cargo install --path .
 
-bansho init        # creates a local CA, prints its fingerprint
+agent-door init        # creates a local CA, prints its fingerprint
 ```
 
-## Check-up: `bansho scan`
+## Check-up: `agent-door scan`
 
 Reads your agent and MCP configs, instruction files and skills, and grades the
 setup. **Nothing is executed** (MCP servers are not started, unlike scanners
 that launch them to list tools) and **nothing is sent anywhere**.
 
 ```
-  bansho scan  score 55/100  AT RISK
+  agent-door scan  score 55/100  AT RISK
   Protection: on (ask mode)
   Local MCP servers watched: 1 / 4
   Found: 1 high · 2 medium · 3 low
@@ -80,7 +85,7 @@ that launch them to list tools) and **nothing is sent anywhere**.
 |---|---|
 | MCP servers run with `npx` / `uvx` / `bunx` without a pinned version | Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, Codex, VS Code |
 | API keys written in plain text in MCP `env` / `headers` / `args` | same |
-| MCP servers not wrapped by `bansho mcp` (with the exact command to wrap them) | same |
+| MCP servers not wrapped by `agent-door mcp` (with the exact command to wrap them) | same |
 | remote MCP servers over plain `http://` | same |
 | "run everything without asking": `bypassPermissions`, `Bash(*)`, Codex `danger-full-access` + `approval_policy = "never"` | `~/.claude/settings.json`, `.claude/settings*.json`, `~/.codex/config.toml` |
 | hooks that send data to exfiltration endpoints, upload secret files or pipe `curl` into a shell | Claude Code hooks |
@@ -103,29 +108,29 @@ Ask mode holds a message only when it matters: high-severity findings
 before, and MCP tool definitions that changed. Everything else passes as in
 detect mode. Streaming responses (SSE) are never held.
 
-"Allow this session" lasts for that `bansho run` / shell / MCP server, so an
+"Allow this session" lasts for that `agent-door run` / shell / MCP server, so an
 agent that resends the same conversation every turn is not asked again.
 "Always allow" is stored in `allow.txt` (hashes only, never the value):
-`bansho rules` lists it, `bansho rules --clear` resets it.
+`agent-door rules` lists it, `agent-door rules --clear` resets it.
 
 Dialogs follow your macOS language (English or Japanese; override with
-`BANSHO_LANG=en|ja`). Headless use: `BANSHO_ASK_AUTO=deny` (or `allow`).
+`AGENT_DOOR_LANG=en|ja`). Headless use: `AGENT_DOOR_ASK_AUTO=deny` (or `allow`).
 
 ## Use it with any agent
 
 Opt in one command at a time. Only that process (and its children) is
-routed through bansho; your shell, other apps and settings are not touched.
+routed through agent-door; your shell, other apps and settings are not touched.
 
 ```sh
-bansho run --ask -- claude
-bansho run --ask -- codex
-bansho run --ask -- gemini
-bansho run --ask -- aider
-bansho tail                   # what was found / blocked
-bansho report --since 24h     # by detector / host / agent
+agent-door run --ask -- claude
+agent-door run --ask -- codex
+agent-door run --ask -- gemini
+agent-door run --ask -- aider
+agent-door tail                   # what was found / blocked
+agent-door report --since 24h     # by detector / host / agent
 ```
 
-`bansho run` sets, for the child only:
+`agent-door run` sets, for the child only:
 
 | variable | for |
 |---|---|
@@ -137,7 +142,7 @@ bansho report --since 24h     # by detector / host / agent
 
 Tested: Claude Code, Codex CLI 0.171, curl. The agent is recognised from the
 process chain (`claude`, `codex`, `gemini`, `aider`, `cursor`, `goose`,
-`opencode`, …) and shown in every alert and in `bansho report`.
+`opencode`, …) and shown in every alert and in `agent-door report`.
 
 ## MCP servers
 
@@ -145,45 +150,45 @@ Local MCP servers talk to the agent over stdin/stdout, outside the agent's
 sandbox and invisible to any network proxy. Wrap them:
 
 ```sh
-claude mcp add github -- bansho mcp --ask --name github -- npx -y @modelcontextprotocol/server-github
+claude mcp add github -- agent-door mcp --ask --name github -- npx -y @modelcontextprotocol/server-github
 ```
 
 or in any agent's JSON config:
 
 ```json
-{ "command": "bansho", "args": ["mcp", "--ask", "--name", "github", "--", "npx", "-y", "@modelcontextprotocol/server-github"] }
+{ "command": "agent-door", "args": ["mcp", "--ask", "--name", "github", "--", "npx", "-y", "@modelcontextprotocol/server-github"] }
 ```
 
-`bansho mcp` checks `tools/call` arguments (secrets, personal data),
+`agent-door mcp` checks `tools/call` arguments (secrets, personal data),
 `tools/call` results (prompt injection), and `tools/list` (poisoned
 descriptions, changed definitions — hashes are kept per server in
 `mcp_tools/`). In ask mode a blocked call returns a JSON-RPC error, a blocked
 result is replaced by an error result, and blocked tools are removed from the
-list. The server's own HTTP(S) traffic goes through the bansho proxy too.
+list. The server's own HTTP(S) traffic goes through the agent-door proxy too.
 
 ## Menu bar app
 
-`Bansho.app` starts the proxy in ask mode as soon as it opens (and keeps it
+`AgentDoor.app` starts the proxy in ask mode as soon as it opens (and keeps it
 on across launches unless you turn it off), shows recent findings and
 decisions, runs the check-up, and turns its icon red after a high-severity
 finding. Build it
 yourself with `macos/build.sh` (needs the Xcode command line tools).
 
-To keep the proxy running from login: `brew services start bansho`
-(runs `bansho serve --ask --notify`). Then `bansho run -- claude` reuses it.
+To keep the proxy running from login: `brew services start agent-door`
+(runs `agent-door serve --ask --notify`). Then `agent-door run -- claude` reuses it.
 
 ## Long-running proxy
 
 ```sh
-bansho serve --ask --notify           # foreground, 127.0.0.1:8877
-bansho run -- claude                  # reuses the running proxy
-eval "$(bansho env)"                  # or opt a whole shell in (close the shell to opt out)
-bansho tail -f
+agent-door serve --ask --notify           # foreground, 127.0.0.1:8877
+agent-door run -- claude                  # reuses the running proxy
+eval "$(agent-door env)"                  # or opt a whole shell in (close the shell to opt out)
+agent-door tail -f
 ```
 
 ## What it stores
 
-`~/Library/Application Support/bansho/` (mode 0700):
+`~/Library/Application Support/agent-door/` (mode 0700):
 
 | file | |
 |---|---|
@@ -197,23 +202,23 @@ Secrets are **never** written in full: only a redacted preview
 (`AKIAQW…GH (20 chars)`) and a truncated SHA-256. Your client's own API key
 (`Authorization` / `x-api-key`) is expected and not reported.
 
-`bansho verify` checks the hash chain (detects edited or removed lines).
-Several bansho processes (a `serve`, `run` proxies, `mcp` wrappers) share one
+`agent-door verify` checks the hash chain (detects edited or removed lines).
+Several agent-door processes (a `serve`, `run` proxies, `mcp` wrappers) share one
 chain safely: appends take a file lock.
 
 ## The CA
 
-bansho does not install its CA anywhere. `bansho ca` prints the path,
+agent-door does not install its CA anywhere. `agent-door ca` prints the path,
 fingerprint, and the manual `security add-trusted-cert` command if you ever
 want other apps to trust it (login keychain, not System; remove it after).
 
 ## Limits
 
 - Only traffic that honours `HTTPS_PROXY` is seen. A process that ignores it,
-  or pins certificates, bypasses bansho (pinning shows up as
+  or pins certificates, bypasses agent-door (pinning shows up as
   `proxy.tls_intercept_failed`). A Network Extension for system-wide coverage
   is planned.
-- Remote (HTTP) MCP servers are covered by the proxy, not by `bansho mcp`.
+- Remote (HTTP) MCP servers are covered by the proxy, not by `agent-door mcp`.
 - Heuristics: expect some false positives (security docs quoting injections,
   e-mail addresses in code) and false negatives (paraphrased injections).
 - In ask mode, responses larger than 2 MiB are passed on and scanned in the

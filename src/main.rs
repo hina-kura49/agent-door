@@ -1,5 +1,5 @@
+use agent_door::{ask, audit, ca, checkup, mcp, proxy, report};
 use anyhow::{Context, Result, bail};
-use bansho::{ask, audit, ca, checkup, mcp, proxy, report};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
@@ -10,7 +10,7 @@ const DEFAULT_PORT: u16 = 8877;
 
 #[derive(Parser)]
 #[command(
-    name = "bansho",
+    name = "agent-door",
     version,
     about = "Local firewall for AI agents on macOS: logs what they send and pull in, and with --ask holds risky traffic until you decide"
 )]
@@ -41,10 +41,10 @@ enum Cmd {
         #[arg(long, default_value_t = 60)]
         ask_timeout: u64,
     },
-    /// Run one command with its traffic routed through bansho.
+    /// Run one command with its traffic routed through agent-door.
     ///
     /// Only the child process gets HTTPS_PROXY / NODE_EXTRA_CA_CERTS; your
-    /// shell and other apps are untouched. Uses a running `bansho serve` on
+    /// shell and other apps are untouched. Uses a running `agent-door serve` on
     /// --port if there is one, otherwise starts a private proxy for the
     /// lifetime of the command.
     Run {
@@ -70,7 +70,7 @@ enum Cmd {
     },
     /// Wrap a local (stdio) MCP server: check tool calls, tool results and
     /// tool descriptions. Use it in your agent's MCP config, e.g.
-    /// `claude mcp add github -- bansho mcp --name github -- npx -y @modelcontextprotocol/server-github`
+    /// `claude mcp add github -- agent-door mcp --name github -- npx -y @modelcontextprotocol/server-github`
     Mcp {
         /// Server name for the log and dialogs (default: command name).
         #[arg(long)]
@@ -105,7 +105,7 @@ enum Cmd {
         #[arg(long)]
         clear: bool,
     },
-    /// Print `export` lines for a shell that should use a running `bansho serve`.
+    /// Print `export` lines for a shell that should use a running `agent-door serve`.
     Env {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
@@ -149,7 +149,7 @@ fn asker(ask: bool, timeout: u64) -> Option<std::sync::Arc<dyn ask::Asker>> {
     ask.then(|| ask::default_asker(Duration::from_secs(timeout)))
 }
 
-/// Proxy port to use: a running `bansho serve` on `port`, else a private
+/// Proxy port to use: a running `agent-door serve` on `port`, else a private
 /// proxy started in this process (kept alive by the returned handle).
 async fn ensure_proxy(
     port: u16,
@@ -158,10 +158,10 @@ async fn ensure_proxy(
     notify: bool,
     echo: bool,
 ) -> Result<(u16, Option<proxy::Running>, bool)> {
-    if let Some(mode) = bansho_listening(port) {
+    if let Some(mode) = door_listening(port) {
         if ask && mode != "ask" {
             eprintln!(
-                "bansho: note: the running `bansho serve` on {port} is in {mode} mode; restart it with --ask to hold traffic"
+                "agent-door: note: the running `agent-door serve` on {port} is in {mode} mode; restart it with --ask to hold traffic"
             );
         }
         return Ok((port, None, mode == "ask"));
@@ -198,8 +198,8 @@ fn proxy_url(port: u16, label: &str) -> String {
     format!("http://{label}:x@127.0.0.1:{port}")
 }
 
-/// Is a bansho proxy answering on this port? Returns its mode.
-fn bansho_listening(port: u16) -> Option<String> {
+/// Is a agent-door proxy answering on this port? Returns its mode.
+fn door_listening(port: u16) -> Option<String> {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_millis(800)));
@@ -207,7 +207,7 @@ fn bansho_listening(port: u16) -> Option<String> {
         .ok()?;
     let mut buf = String::new();
     let _ = s.read_to_string(&mut buf);
-    if !buf.contains("bansho is running") {
+    if !buf.contains("agent-door is running") && !buf.contains("bansho is running") {
         return None;
     }
     Some(
@@ -243,7 +243,7 @@ fn child_env(port: u16, label: &str, ca: &ca::Ca) -> Vec<(String, String)> {
         ("CURL_CA_BUNDLE".into(), bundle.clone()),
         ("REQUESTS_CA_BUNDLE".into(), bundle.clone()),
         ("GIT_SSL_CAINFO".into(), bundle),
-        ("BANSHO_SESSION".into(), label.into()),
+        ("AGENT_DOOR_SESSION".into(), label.into()),
     ]
 }
 
@@ -256,7 +256,7 @@ async fn main() -> Result<()> {
             println!("Data directory: {}", data_dir().display());
             print!("{}", ca::trust_instructions(&ca));
             println!(
-                "\nTry it:\n  bansho run -- curl -s https://example.com -o /dev/null\n  bansho tail"
+                "\nTry it:\n  agent-door run -- curl -s https://example.com -o /dev/null\n  agent-door tail"
             );
         }
         Cmd::Serve {
@@ -278,17 +278,17 @@ async fn main() -> Result<()> {
                 "detect-only: traffic is logged, never blocked"
             };
             eprintln!(
-                "bansho {} listening on {} ({mode})\n\
+                "agent-door {} listening on {} ({mode})\n\
                  audit log: {}\n\
-                 opt a command in:  bansho run -- <command>\n\
-                 opt a shell in:    eval \"$(bansho env)\"   (undo: open a new shell)\n",
+                 opt a command in:  agent-door run -- <command>\n\
+                 opt a shell in:    eval \"$(agent-door env)\"   (undo: open a new shell)\n",
                 env!("CARGO_PKG_VERSION"),
                 running.addr,
                 running.state.rec.audit.path.display()
             );
             tokio::select! {
                 _ = running.task => {}
-                _ = tokio::signal::ctrl_c() => eprintln!("\nbansho: stopped"),
+                _ = tokio::signal::ctrl_c() => eprintln!("\nagent-door: stopped"),
             }
         }
         Cmd::Run {
@@ -311,11 +311,11 @@ async fn main() -> Result<()> {
             let (port, _running, held) = ensure_proxy(port, ask, ask_timeout, notify, echo).await?;
             if std::env::var_os("NODE_EXTRA_CA_CERTS").is_some() {
                 eprintln!(
-                    "bansho: note: NODE_EXTRA_CA_CERTS was set; it is replaced for this command"
+                    "agent-door: note: NODE_EXTRA_CA_CERTS was set; it is replaced for this command"
                 );
             }
             eprintln!(
-                "bansho: session {label} via 127.0.0.1:{port} ({})",
+                "agent-door: session {label} via 127.0.0.1:{port} ({})",
                 if held { "ask mode" } else { "detect-only" }
             );
             let mut child = tokio::process::Command::new(&command[0])
@@ -340,7 +340,7 @@ async fn main() -> Result<()> {
                 .collect();
             let high = mine.iter().filter(|r| r["severity"] == "high").count();
             eprintln!(
-                "bansho: {} finding event(s) in session {label} ({high} high). Details: bansho tail --session {label}",
+                "agent-door: {} finding event(s) in session {label} ({high} high). Details: agent-door tail --session {label}",
                 mine.len()
             );
             std::process::exit(status.code().unwrap_or(1));
@@ -348,9 +348,9 @@ async fn main() -> Result<()> {
         Cmd::Env { port, label } => {
             let ca = ca::Ca::load_or_create(&data_dir())?;
             let label = clean_label(&label.unwrap_or_else(|| format!("shell-{}", random_suffix())));
-            if bansho_listening(port).is_none() {
+            if door_listening(port).is_none() {
                 eprintln!(
-                    "bansho: warning: nothing answering on 127.0.0.1:{port}; start `bansho serve` first"
+                    "agent-door: warning: nothing answering on 127.0.0.1:{port}; start `agent-door serve` first"
                 );
             }
             for (k, v) in child_env(port, &label, &ca) {
@@ -390,7 +390,7 @@ async fn main() -> Result<()> {
                 None => std::env::current_dir()?,
             };
             let r = checkup::run(&home, &project);
-            let watching = bansho_listening(DEFAULT_PORT);
+            let watching = door_listening(DEFAULT_PORT);
             if json {
                 let mut v = serde_json::to_value(&r)?;
                 v["proxy"] = serde_json::json!(watching);
@@ -400,7 +400,7 @@ async fn main() -> Result<()> {
             }
             if r.items
                 .iter()
-                .any(|i| i.severity >= bansho::detect::Severity::High)
+                .any(|i| i.severity >= agent_door::detect::Severity::High)
             {
                 std::process::exit(2);
             }
@@ -445,7 +445,7 @@ async fn main() -> Result<()> {
             min,
             session,
         } => {
-            let min = bansho::detect::Severity::parse(&min)
+            let min = agent_door::detect::Severity::parse(&min)
                 .context("--min must be info|low|medium|high")?;
             let color = use_color();
             let keep = |r: &serde_json::Value| -> bool {
@@ -456,8 +456,9 @@ async fn main() -> Result<()> {
                 if r["event"] != "finding" {
                     return false;
                 }
-                let sev = bansho::detect::Severity::parse(r["severity"].as_str().unwrap_or("info"))
-                    .unwrap_or(bansho::detect::Severity::Info);
+                let sev =
+                    agent_door::detect::Severity::parse(r["severity"].as_str().unwrap_or("info"))
+                        .unwrap_or(agent_door::detect::Severity::Info);
                 sev >= min && session.as_ref().is_none_or(|s| r["session"] == s.as_str())
             };
             let path = audit_path();
@@ -551,7 +552,7 @@ fn parse_since(s: &str) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>>
 }
 
 fn print_checkup(r: &checkup::Report, watching: Option<&str>, color: bool) {
-    use bansho::detect::Severity;
+    use agent_door::detect::Severity;
     let ja = ask::is_japanese();
     let t = |j: &'static str, e: &'static str| if ja { j } else { e };
     let paint = |code: &str, s: &str| {
@@ -582,7 +583,7 @@ fn print_checkup(r: &checkup::Report, watching: Option<&str>, color: bool) {
     println!();
     println!(
         "  {}  {} {}/100  {}",
-        paint("1", "bansho scan"),
+        paint("1", "agent-door scan"),
         t("保護スコア", "score"),
         paint(code, &r.score.to_string()),
         paint(code, grade)
@@ -643,8 +644,8 @@ fn print_checkup(r: &checkup::Report, watching: Option<&str>, color: bool) {
                 ),
                 if watching.is_none() {
                     t(
-                        "見張りを始めるには: bansho serve --ask --notify",
-                        "Start protection: bansho serve --ask --notify",
+                        "見張りを始めるには: agent-door serve --ask --notify",
+                        "Start protection: agent-door serve --ask --notify",
                     )
                 } else {
                     ""

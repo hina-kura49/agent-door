@@ -7,8 +7,8 @@
 //! Decisions are remembered per key (detector + value hash + host):
 //! - "Always allow" goes to `allow.txt` in the data directory (no secret
 //!   values, only truncated hashes) and survives restarts.
-//! - "Allow once" and "Block" last for the session (one `bansho run`, one
-//!   shell opted in with `bansho env`, one MCP server), so an agent that
+//! - "Allow once" and "Block" last for the session (one `agent-door run`, one
+//!   shell opted in with `agent-door env`, one MCP server), so an agent that
 //!   resends the same conversation every turn is not asked again and again.
 
 use crate::detect::{Finding, Severity};
@@ -208,7 +208,7 @@ pub fn load_rules(path: &std::path::Path) -> HashSet<String> {
         .collect()
 }
 
-/// Always gives the same answer (tests, headless use via `BANSHO_ASK_AUTO`).
+/// Always gives the same answer (tests, headless use via `AGENT_DOOR_ASK_AUTO`).
 pub struct FixedAsker(pub Answer);
 
 impl Asker for FixedAsker {
@@ -235,7 +235,7 @@ set b2 to item 3 of argv
 set b3 to item 4 of argv
 set secs to (item 5 of argv) as integer
 activate
-set r to display dialog msg with title "bansho" buttons {b1, b2, b3} default button b1 with icon caution giving up after secs
+set r to display dialog msg with title "agent-door" buttons {b1, b2, b3} default button b1 with icon caution giving up after secs
 if gave up of r then return "timeout"
 return button returned of r
 end run"#;
@@ -270,10 +270,10 @@ end run"#;
     }
 }
 
-/// Pick the asker: `BANSHO_ASK_AUTO=allow|deny` for headless use, else the
+/// Pick the asker: `AGENT_DOOR_ASK_AUTO=allow|deny` for headless use, else the
 /// dialog.
 pub fn default_asker(timeout: Duration) -> Arc<dyn Asker> {
-    match std::env::var("BANSHO_ASK_AUTO").as_deref() {
+    match std::env::var("AGENT_DOOR_ASK_AUTO").as_deref() {
         Ok("allow") => Arc::new(FixedAsker(Answer::AllowOnce)),
         Ok("deny") | Ok("block") => Arc::new(FixedAsker(Answer::Block)),
         _ => Arc::new(DialogAsker { timeout }),
@@ -321,11 +321,11 @@ const JA: Texts = Texts {
     timeout_note: "{secs} 秒答えがなければ止めます。",
 };
 
-/// UI language: `BANSHO_LANG`, then the macOS preferred language, then `LANG`.
+/// UI language: `AGENT_DOOR_LANG`, then the macOS preferred language, then `LANG`.
 pub fn is_japanese() -> bool {
     static JA_UI: OnceLock<bool> = OnceLock::new();
     *JA_UI.get_or_init(|| {
-        if let Ok(l) = std::env::var("BANSHO_LANG") {
+        if let Ok(l) = std::env::var("AGENT_DOOR_LANG") {
             return l.starts_with("ja");
         }
         if let Ok(out) = std::process::Command::new("/usr/bin/defaults")

@@ -1,4 +1,4 @@
-//! bansho: a local firewall for AI agents on macOS.
+//! agent-door: a local firewall for AI agents on macOS.
 
 pub mod ask;
 pub mod attrib;

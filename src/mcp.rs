@@ -1,4 +1,4 @@
-//! `bansho mcp -- <server command>`: sit between an agent and a local
+//! `agent-door mcp -- <server command>`: sit between an agent and a local
 //! (stdio) MCP server.
 //!
 //! MCP servers run outside the agent's sandbox, and their traffic with the
@@ -14,8 +14,8 @@
 //!   poisoning"), and tools whose definition changed since the last run
 //!   ("rug pull").
 //!
-//! The server's own HTTP(S) traffic goes through the bansho proxy like any
-//! other `bansho run` child. In ask mode a blocked call gets a JSON-RPC
+//! The server's own HTTP(S) traffic goes through the agent-door proxy like any
+//! other `agent-door run` child. In ask mode a blocked call gets a JSON-RPC
 //! error, a blocked result is replaced with an error result, and blocked
 //! tools are dropped from `tools/list`.
 
@@ -233,7 +233,7 @@ async fn from_agent(ctx: &Ctx, line: &str) -> Relay {
             "jsonrpc": "2.0",
             "id": id,
             "error": {"code": -32001, "message": format!(
-                "bansho blocked this call to the MCP tool {tool}: its arguments contained secrets or personal data. See `bansho tail`."
+                "agent-door blocked this call to the MCP tool {tool}: its arguments contained secrets or personal data. See `agent-door tail`."
             )}
         })
         .to_string(),
@@ -275,7 +275,7 @@ async fn from_server(ctx: &Ctx, line: String) -> String {
             }
             msg["result"] = json!({
                 "content": [{"type": "text", "text": format!(
-                    "[bansho] The result of {} was withheld: it looked like instructions aimed at an AI agent (prompt injection). Tell the user; see `bansho tail`.", p.tool
+                    "[agent-door] The result of {} was withheld: it looked like instructions aimed at an AI agent (prompt injection). Tell the user; see `agent-door tail`.", p.tool
                 )}],
                 "isError": true
             });
@@ -460,7 +460,7 @@ mod tests {
             v["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("bansho blocked")
+                .contains("agent-door blocked")
         );
         let log = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
         assert!(log.contains("secret.aws_access_key_id"));

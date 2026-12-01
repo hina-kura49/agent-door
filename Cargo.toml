@@ -1,11 +1,11 @@
 [package]
-name = "bansho"
-version = "0.3.0"
+name = "agent-door"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 authors = ["kura"]
 description = "A local firewall for AI coding agents on macOS: catches secrets leaving and prompt injection coming in, for any agent and its MCP servers; can hold risky traffic until you decide."
-repository = "https://github.com/hina-kura49/bansho"
+repository = "https://github.com/hina-kura49/agent-door"
 readme = "README.md"
 
 [dependencies]

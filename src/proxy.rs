@@ -190,7 +190,7 @@ pub async fn start(cfg: Config) -> Result<Running> {
             let (stream, peer) = match listener.accept().await {
                 Ok(x) => x,
                 Err(e) => {
-                    eprintln!("bansho: accept error: {e}");
+                    eprintln!("agent-door: accept error: {e}");
                     continue;
                 }
             };
@@ -304,7 +304,7 @@ async fn outer(req: Request<Incoming>, conn: Conn) -> Result<Response<ProxyBody>
         tokio::spawn(async move {
             match hyper::upgrade::on(req).await {
                 Ok(up) => tunnel(up, authority, conn2).await,
-                Err(e) => eprintln!("bansho: upgrade failed: {e}"),
+                Err(e) => eprintln!("agent-door: upgrade failed: {e}"),
             }
         });
         return Ok(Response::new(empty()));
@@ -322,7 +322,7 @@ async fn outer(req: Request<Incoming>, conn: Conn) -> Result<Response<ProxyBody>
     Ok(text_response(
         StatusCode::OK,
         &format!(
-            "bansho is running (AI agent proxy, mode={mode}). Use it as HTTPS_PROXY, e.g. `bansho run -- <command>`.\n"
+            "agent-door is running (AI agent proxy, mode={mode}). Use it as HTTPS_PROXY, e.g. `agent-door run -- <command>`.\n"
         ),
     ))
 }
@@ -367,7 +367,7 @@ async fn tunnel(up: hyper::upgrade::Upgraded, authority: String, conn: Conn) {
     let cfg = match state.ca.server_config(&host) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("bansho: cannot mint certificate for {host}: {e}");
+            eprintln!("agent-door: cannot mint certificate for {host}: {e}");
             return;
         }
     };
@@ -382,7 +382,7 @@ async fn tunnel(up: hyper::upgrade::Upgraded, authority: String, conn: Conn) {
                 preview: format!("{host}: {}", e.to_string().chars().take(120).collect::<String>()),
                 sha256: short_hash(&host),
                 location: String::new(),
-                reasons: vec!["client rejected the bansho certificate; traffic to this host was not inspected".into()],
+                reasons: vec!["client rejected the agent-door certificate; traffic to this host was not inspected".into()],
                 score: None,
             };
             let meta = Meta {
@@ -504,7 +504,7 @@ async fn forward(
         Err(e) => {
             return text_response(
                 StatusCode::BAD_REQUEST,
-                &format!("bansho: reading request body failed: {e}"),
+                &format!("agent-door: reading request body failed: {e}"),
             );
         }
     };
@@ -515,7 +515,7 @@ async fn forward(
         .unwrap_or_else(|| "/".into());
     let uri: http::Uri = match format!("{scheme}://{authority}{pq}").parse() {
         Ok(u) => u,
-        Err(_) => return text_response(StatusCode::BAD_REQUEST, "bansho: bad request URI"),
+        Err(_) => return text_response(StatusCode::BAD_REQUEST, "agent-door: bad request URI"),
     };
     let (host, _) = split_host_port(&authority, 0);
     let expected = expected_credentials(&parts.headers);
@@ -577,7 +577,7 @@ async fn forward(
     let mut resp = match state.client.request(up_req).await {
         Ok(r) => r,
         Err(e) => {
-            let msg = format!("bansho: upstream error for {authority}: {e:?}");
+            let msg = format!("agent-door: upstream error for {authority}: {e:?}");
             if state.cfg.echo {
                 eprintln!("{msg}");
             }
@@ -627,7 +627,7 @@ async fn forward(
                 Some(Err(e)) => {
                     return text_response(
                         StatusCode::BAD_GATEWAY,
-                        &format!("bansho: reading response from {host} failed: {e}"),
+                        &format!("agent-door: reading response from {host} failed: {e}"),
                     );
                 }
                 None => {
@@ -743,15 +743,15 @@ fn blocked_response(
     };
     let msg = if direction == "outbound" {
         format!(
-            "bansho blocked this request to {host}: it contained {what}{why}. \
+            "agent-door blocked this request to {host}: it contained {what}{why}. \
              If the value is part of the conversation, start a new conversation without it. \
-             See `bansho tail` for details."
+             See `agent-door tail` for details."
         )
     } else {
         format!(
-            "bansho withheld this response from {host}: {what}{why}. \
+            "agent-door withheld this response from {host}: {what}{why}. \
              The content looked like instructions aimed at an AI agent, so it was not passed on. \
-             See `bansho tail` for details."
+             See `agent-door tail` for details."
         )
     };
     let mut r = if scan::is_llm_host(host) {
@@ -768,7 +768,7 @@ fn blocked_response(
     };
     *r.status_mut() = StatusCode::FORBIDDEN;
     r.headers_mut()
-        .insert("x-bansho", HeaderValue::from_static("blocked"));
+        .insert("x-agent-door", HeaderValue::from_static("blocked"));
     r
 }
 

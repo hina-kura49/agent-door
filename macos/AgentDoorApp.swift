@@ -1,10 +1,10 @@
-// Bansho menu bar app: start/stop the proxy in ask mode, and see what it
+// Agent Door menu bar app: start/stop the proxy in ask mode, and see what it
 // found without opening a terminal.
 //
 // It reads the same audit log the CLI writes
-// (~/Library/Application Support/bansho/audit.jsonl) and runs
-// `bansho serve --ask --notify` as a child process. Dialogs for held
-// traffic are shown by the bansho process itself.
+// (~/Library/Application Support/agent-door/audit.jsonl) and runs
+// `agent-door serve --ask --notify` as a child process. Dialogs for held
+// traffic are shown by the agent-door process itself.
 
 import AppKit
 import SwiftUI
@@ -44,18 +44,18 @@ func detectorName(_ d: String) -> String {
 // MARK: - Paths
 
 let dataDir = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/bansho")
+    .appendingPathComponent("Library/Application Support/agent-door")
 let auditURL = dataDir.appendingPathComponent("audit.jsonl")
 let rulesURL = dataDir.appendingPathComponent("allow.txt")
 
-/// The bansho CLI: bundled copy first, then the usual install locations.
-func banshoPath() -> String? {
+/// The agent-door CLI: bundled copy first, then the usual install locations.
+func doorPath() -> String? {
     var candidates: [String] = []
-    if let res = Bundle.main.resourcePath { candidates.append(res + "/bansho") }
+    if let res = Bundle.main.resourcePath { candidates.append(res + "/agent-door") }
     candidates += [
-        "/opt/homebrew/bin/bansho",
-        "/usr/local/bin/bansho",
-        FileManager.default.homeDirectoryForCurrentUser.path + "/.cargo/bin/bansho",
+        "/opt/homebrew/bin/agent-door",
+        "/usr/local/bin/agent-door",
+        FileManager.default.homeDirectoryForCurrentUser.path + "/.cargo/bin/agent-door",
     ]
     return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
 }
@@ -159,7 +159,7 @@ final class Store: ObservableObject {
         URLSession(configuration: cfg).dataTask(with: req) { data, _, _ in
             let body = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
             Task { @MainActor in
-                self.running = body.contains("bansho is running")
+                self.running = body.contains("agent-door is running") || body.contains("bansho is running")
                 self.mode = body.contains("mode=ask") ? "ask" : (self.running ? "detect" : "")
             }
         }.resume()
@@ -167,9 +167,9 @@ final class Store: ObservableObject {
 
     func start() {
         error = nil
-        guard let bin = banshoPath() else {
-            error = t("bansho CLI not found. Install it with `brew install bansho` or `cargo install`.",
-                      "bansho のコマンドが見つかりません。`brew install bansho` か `cargo install` で入れてください。")
+        guard let bin = doorPath() else {
+            error = t("agent-door CLI not found. Install it with `brew install agent-door` or `cargo install`.",
+                      "agent-door のコマンドが見つかりません。`brew install agent-door` か `cargo install` で入れてください。")
             return
         }
         let p = Process()
@@ -200,11 +200,11 @@ final class Store: ObservableObject {
 
     func openTail() { inTerminal("tail -f") }
 
-    /// Check-up of agent configs, MCP servers and skills (`bansho scan`).
+    /// Check-up of agent configs, MCP servers and skills (`agent-door scan`).
     func openScan() { inTerminal("scan") }
 
     private func inTerminal(_ args: String) {
-        guard let bin = banshoPath() else { return }
+        guard let bin = doorPath() else { return }
         let script = """
         on run argv
         tell application "Terminal"
@@ -290,7 +290,7 @@ struct MenuView: View {
                 Text(e).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             if store.running {
-                Text(t("Opt a command in:  bansho run -- claude", "使うとき:  bansho run -- claude"))
+                Text(t("Opt a command in:  agent-door run -- claude", "使うとき:  agent-door run -- claude"))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
             }
             HStack(spacing: 16) {
@@ -335,20 +335,33 @@ struct MenuView: View {
 }
 
 @main
-struct BanshoApp: App {
+struct AgentDoorApp: App {
     @StateObject private var store = Store()
 
     var body: some Scene {
         MenuBarExtra {
             MenuView(store: store)
         } label: {
-            Image(systemName: icon)
+            if store.highLastHour == 0 && store.running, let gate = gateImage {
+                Image(nsImage: gate)
+            } else {
+                Image(systemName: icon)
+            }
         }
         .menuBarExtraStyle(.window)
     }
 
+    /// The gate (template image, follows light/dark menu bar) while watching.
+    var gateImage: NSImage? {
+        guard let img = Bundle.main.image(forResource: "menubar") else { return nil }
+        img.isTemplate = true
+        return img
+    }
+
+    /// Fallbacks: a warning after a high-severity finding, a slashed shield
+    /// when protection is off.
     var icon: String {
         if store.highLastHour > 0 { return "exclamationmark.shield.fill" }
-        return store.running ? "shield.lefthalf.filled" : "shield"
+        return store.running ? "shield.lefthalf.filled" : "shield.slash"
     }
 }
