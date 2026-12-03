@@ -10,7 +10,7 @@ VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13" \
-  AgentDoorApp.swift -o "$APP/Contents/MacOS/AgentDoor"
+  AgentDoorApp.swift PushGuard.swift -o "$APP/Contents/MacOS/AgentDoor"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
