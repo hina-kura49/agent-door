@@ -95,6 +95,7 @@ final class Store: ObservableObject {
     }
 
     init() {
+        AppDelegate.store = self
         refresh()
         if wantsWatching {
             // Start only if nothing (e.g. `brew services`) already listens on 8877.
@@ -176,6 +177,11 @@ final class Store: ObservableObject {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["serve", "--ask", "--notify"]
+        // The child exits on its own if this app dies without stopping it
+        // (SIGTERM, crash). Older CLIs ignore the variable.
+        var env = ProcessInfo.processInfo.environment
+        env["AGENT_DOOR_EXIT_WITH_PARENT"] = "1"
+        p.environment = env
         wantsWatching = true
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -338,8 +344,19 @@ struct MenuView: View {
     }
 }
 
+/// Stops the proxy child however the app quits (menu, AppleScript `quit`,
+/// logout). Signals are covered by the child watching its parent.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static weak var store: Store?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppDelegate.store?.stop(remember: false) }
+    }
+}
+
 @main
 struct AgentDoorApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = Store()
     @StateObject private var guardStore = GuardStore()
 

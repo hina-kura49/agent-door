@@ -46,6 +46,26 @@ fi
 echo "guard scan: ok"
 
 "$bin" init >/dev/null
+
+# With AGENT_DOOR_EXIT_WITH_PARENT=1 (what AgentDoor.app sets), `serve` must
+# exit when its parent dies, even by SIGKILL.
+AGENT_DOOR_EXIT_WITH_PARENT=1 sh -c '"$1" serve --port 18878 >/dev/null 2>&1 & echo $! >"$2"; wait' \
+  _ "$bin" "$tmp/child.pid" &
+parent=$!
+for _ in $(seq 1 50); do [ -s "$tmp/child.pid" ] && break; sleep 0.1; done
+child="$(cat "$tmp/child.pid")"
+sleep 0.5
+kill -0 "$child" || { echo "serve child did not start" >&2; exit 1; }
+kill -9 "$parent"
+wait "$parent" 2>/dev/null || true
+for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$child" 2>/dev/null; then
+  kill "$child"
+  echo "serve kept running after its parent died" >&2
+  exit 1
+fi
+echo "exit with parent: ok"
+
 port=18877
 "$bin" serve --port "$port" >"$tmp/serve.log" 2>&1 &
 pid=$!
