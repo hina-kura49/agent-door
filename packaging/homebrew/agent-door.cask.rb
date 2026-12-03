@@ -16,7 +16,7 @@ cask "agent-door" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "AgentDoor.app"
   binary "#{appdir}/AgentDoor.app/Contents/Resources/agent-door"
