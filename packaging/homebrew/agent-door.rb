@@ -4,8 +4,8 @@
 class AgentDoor < Formula
   desc "Local firewall for AI coding agents: catches leaked secrets and prompt injection"
   homepage "https://github.com/hina-kura49/agent-door"
-  url "https://github.com/hina-kura49/agent-door/archive/refs/tags/v0.4.0.tar.gz"
-  sha256 "b58d105432c31b6daf0d62be06ca5c18e0208ac6543f346f7d922fec0b3f5a0a"
+  url "https://github.com/hina-kura49/agent-door/archive/refs/tags/v0.5.0.tar.gz"
+  sha256 "REPLACE_WITH_THE_SHA256_OF_THE_V0_5_0_SOURCE_TARBALL"
   license "MIT"
   head "https://github.com/hina-kura49/agent-door.git", branch: "master"
 
@@ -44,6 +44,13 @@ class AgentDoor < Formula
 
       Keep the proxy running in ask mode from login:
         brew services start agent-door
+
+      Watch every git push for AI signatures (takes over from ccblind):
+        agent-door guard install --global
+
+      A signed and notarized build of the app is also available as a cask
+      (install one or the other, not both):
+        brew install --cask hina-kura49/tap/agent-door
     EOS
   end
 

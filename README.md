@@ -18,8 +18,8 @@ Cursor, any CLI) **and the MCP servers they run**.
 - **One-command check-up.** `agent-door scan` grades your agent setup in seconds.
 
 ```sh
-brew install hina-kura49/tap/agent-door
-open "$(brew --prefix)/opt/agent-door/AgentDoor.app"   # protection is on
+brew install --cask hina-kura49/tap/agent-door
+open -a AgentDoor                                    # protection is on
 agent-door scan                                      # check-up
 ```
 
@@ -53,8 +53,10 @@ Each alert says **which process** made the connection
 ## Install
 
 ```sh
-brew install hina-kura49/tap/agent-door     # CLI + menu bar app
-# or from source:
+brew install --cask hina-kura49/tap/agent-door   # menu bar app (signed, notarized) + CLI
+# or build from source with Homebrew (CLI + unsigned app; also offers `brew services`):
+brew install hina-kura49/tap/agent-door
+# or with cargo (CLI only):
 cargo install --path .
 
 agent-door init        # creates a local CA, prints its fingerprint
@@ -218,8 +220,9 @@ Push history and the app's questions are in
 `AgentDoor.app` starts the proxy in ask mode as soon as it opens (and keeps it
 on across launches unless you turn it off), shows recent findings and
 decisions, runs the check-up, and turns its icon red after a high-severity
-finding. Build it
-yourself with `macos/build.sh` (needs the Xcode command line tools).
+finding. The release build (GitHub Releases, and the Homebrew cask) is signed
+with a Developer ID and notarized by Apple. Build it yourself with
+`macos/build.sh` (needs the Xcode command line tools).
 
 To keep the proxy running from login: `brew services start agent-door`
 (runs `agent-door serve --ask --notify`). Then `agent-door run -- claude` reuses it.

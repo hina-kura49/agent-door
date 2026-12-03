@@ -1,0 +1,138 @@
+# Builds the universal AgentDoor.app (menu bar app with the agent-door CLI inside) and publishes it
+# to a GitHub Release when a version tag is pushed.
+#
+#   git tag v0.5.0 && git push origin v0.5.0
+#
+# Without signing secrets the app is ad-hoc signed (not notarized). When the secrets below are set,
+# the same job signs the bundled CLI and AgentDoor.app with the Developer ID (hardened runtime),
+# notarizes and staples the app.
+#   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, KEYCHAIN_PASSWORD           (signing)
+#   NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64                   (notarization)
+# The Homebrew cask installs this zip; its `binary` stanza links the bundled CLI into the PATH.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' && secrets.KEYCHAIN_PASSWORD != '' }}
+      NOTARY: ${{ secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
+    outputs:
+      notarized: ${{ steps.mode.outputs.notarized }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the version
+        id: version
+        run: |
+          v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != Cargo.toml version $v"; exit 1; }
+          fi
+      - name: Signing mode
+        id: mode
+        run: |
+          if [ "$SIGNING" = true ] && [ "$NOTARY" = true ]; then
+            echo "notarized=true" >> "$GITHUB_OUTPUT"; echo "Developer ID signing + notarization"
+          elif [ "$SIGNING" = true ]; then
+            echo "notarized=false" >> "$GITHUB_OUTPUT"; echo "::warning::Signing secrets set but NOTARY_* missing: signed, not notarized"
+          else
+            echo "notarized=false" >> "$GITHUB_OUTPUT"; echo "::warning::No signing secrets: ad-hoc signed build, not notarized"
+          fi
+      - run: |
+          rustup toolchain install stable --profile minimal -t aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the universal CLI
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p target/universal
+          lipo -create target/aarch64-apple-darwin/release/agent-door target/x86_64-apple-darwin/release/agent-door \
+            -output target/universal/agent-door
+          lipo -archs target/universal/agent-door
+      - name: Import the Developer ID certificate
+        if: env.SIGNING == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: ./scripts/signing/import-cert.sh
+      # SIGN_IDENTITY comes from the import step; without it build.sh signs ad hoc.
+      - name: Build the app
+        env:
+          ARCHS: universal
+          ZIP: "1"
+          NOTARIZE: ${{ steps.mode.outputs.notarized == 'true' && '1' || '0' }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: macos/build.sh target/universal/agent-door
+      - name: Verify the signature
+        env:
+          NOTARIZED: ${{ steps.mode.outputs.notarized }}
+        run: |
+          app=macos/build/AgentDoor.app
+          for f in "$app" "$app/Contents/Resources/agent-door"; do
+            codesign -dv --verbose=2 "$f" 2>&1 | grep -E "Identifier|Authority|TeamIdentifier|Timestamp|flags" || true
+          done
+          lipo -archs "$app/Contents/MacOS/AgentDoor"
+          lipo -archs "$app/Contents/Resources/agent-door"
+          codesign --verify --strict --verbose=2 "$app/Contents/Resources/agent-door"
+          if [ "$NOTARIZED" = true ]; then
+            spctl -a -vv -t exec "$app"
+            xcrun stapler validate "$app"
+          fi
+          (cd macos/dist && shasum -a 256 -c ./*.sha256)
+      # The signed binary that ships, not the one cargo built: catches hardened-runtime breakage.
+      - name: Smoke test the signed CLI
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ditto -x -k macos/dist/AgentDoor-*-macOS.zip "$RUNNER_TEMP/unzipped"
+          scripts/smoke-test.sh "$RUNNER_TEMP/unzipped/AgentDoor.app/Contents/Resources/agent-door" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: macos/dist/AgentDoor-*-macOS.zip*
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTARIZED: ${{ needs.build.outputs.notarized }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          NOTES="Install with Homebrew: \`brew install --cask hina-kura49/tap/agent-door\` (the menu bar app plus the \`agent-door\` command).
+          Or download **AgentDoor-$V-macOS.zip**, unzip it and move AgentDoor.app to Applications (macOS 13+, Apple silicon and Intel); the command is at \`AgentDoor.app/Contents/Resources/agent-door\`."
+          if [ "$NOTARIZED" = true ]; then
+            NOTES="$NOTES
+
+          AgentDoor is signed with a Developer ID and notarized by Apple, so it opens normally."
+          else
+            NOTES="$NOTES
+
+          This build is not notarized: the first time, right-click AgentDoor.app and choose Open."
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "agent-door $V" --notes "$NOTES"
