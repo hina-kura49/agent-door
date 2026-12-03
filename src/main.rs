@@ -1,4 +1,4 @@
-use agent_door::{ask, audit, ca, checkup, mcp, proxy, report};
+use agent_door::{ask, audit, ca, checkup, lifeline, mcp, proxy, report};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -281,6 +281,9 @@ async fn async_main(cli: Cli) -> Result<()> {
             ask,
             ask_timeout,
         } => {
+            if lifeline::requested() {
+                lifeline::exit_with_parent();
+            }
             let mut cfg = proxy::Config::new(([127, 0, 0, 1], port).into(), data_dir());
             cfg.notify = notify;
             cfg.no_mitm = no_mitm;

@@ -17,4 +17,5 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: cargo build && scripts/smoke-test.sh target/debug/agent-door
       - run: macos/build.sh

@@ -7,6 +7,7 @@ pub mod ca;
 pub mod checkup;
 pub mod detect;
 pub mod guard;
+pub mod lifeline;
 pub mod mcp;
 pub mod notify;
 pub mod proxy;
