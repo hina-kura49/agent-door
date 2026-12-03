@@ -1,0 +1,83 @@
+# Built-in push guard rules (ported verbatim from ccblind). confidence: high = official docs or source, medium = seen in the wild, low = unconfirmed
+[[rule]]
+id = "claude-coauthor"
+target = "commit_message"
+confidence = "high"
+regex = '(?im)^co-authored-by:\s*claude[^<\n]*<noreply@anthropic\.com>\s*$'
+[[rule]]
+id = "anthropic-email"
+target = ["commit_message","author","committer"]
+confidence = "high"
+regex = '(?i)noreply@anthropic\.com'
+[[rule]]
+id = "claude-generated-line"
+target = ["commit_message","pr_body"]
+confidence = "high"
+regex = '(?i)generated with \[?claude code\]?(\((https://)?(claude\.com/claude-code|claude\.ai/code)\))?'
+[[rule]]
+id = "claude-session"
+target = ["commit_message","pr_body"]
+confidence = "high"
+regex = '(?im)^claude-session:\s*\S+|https://claude\.ai/code/session_[A-Za-z0-9]+'
+[[rule]]
+id = "codex-coauthor"
+target = "commit_message"
+confidence = "high"
+regex = '(?im)^co-authored-by:\s*codex\s*<noreply@openai\.com>'
+[[rule]]
+id = "codex-generated"
+target = ["pr_body","commit_message"]
+confidence = "high"
+regex = '(?i)generated with (\[codex\]\(https://openai\.com/codex/?\)|codex)\.'
+[[rule]]
+id = "aider"
+target = ["commit_message","author","committer"]
+confidence = "high"
+regex = '(?im)(^co-authored-by:\s*aider\b.*<aider@aider\.chat>|\(aider\)\s*$|^aider:\s)'
+[[rule]]
+id = "cursor"
+target = ["commit_message","pr_body","author"]
+confidence = "high"
+regex = '(?im)(^made-with:\s*cursor\s*$|made with cursor|cursoragent@cursor\.com)'
+[[rule]]
+id = "copilot"
+target = ["commit_message","author","committer"]
+confidence = "high"
+regex = '(?im)(<copilot@github\.com>|\+Copilot@users\.noreply\.github\.com|^agent-logs-url:)'
+[[rule]]
+id = "amp"
+target = "commit_message"
+confidence = "medium"
+regex = '(?im)(^amp-thread-id:|<amp@ampcode\.com>)'
+[[rule]]
+id = "openhands"
+target = ["commit_message","author"]
+confidence = "high"
+regex = '(?i)openhands@all-hands\.dev'
+[[rule]]
+id = "assisted-by"
+target = "commit_message"
+confidence = "medium"
+regex = '(?im)^(assisted|generated|written)-by:\s*.*\b(claude|codex|gpt|copilot|gemini|cursor|devin|jules|amp|kiro|aider)\b'
+[[rule]]
+id = "ai-bot-account"
+target = ["author","committer","pr_author"]
+confidence = "high"
+regex = '(?i)\b(claude|copilot-swe-agent|chatgpt-codex-connector|openai-codex|cursor|google-labs-jules|devin-ai-integration|amazon-q-developer|kiro-agent|factory-droid|gemini-code-assist)\[bot\]|^\d+\+Copilot@'
+[[rule]]
+id = "agent-branch"
+target = "branch"
+confidence = "medium"  # claude/ and copilot/ are high, codex/, cursor/ and devin/ are low
+regex = '^(claude[/-]|copilot/|codex/|cursor/|devin/)'
+[[rule]]
+id = "agent-files"
+target = "committed_paths"
+confidence = "high"
+severity = "info"
+globs = ["CLAUDE.md","CLAUDE.local.md",".claude/**",".mcp.json","AGENTS.md","AGENT.md","GEMINI.md",".gemini/**",".cursor/**",".cursorrules",".github/copilot-instructions.md",".github/instructions/*.instructions.md",".github/prompts/*.prompt.md",".aider*",".windsurfrules",".windsurf/**",".clinerules",".clinerules/**",".roo/**",".roorules",".roomodes",".kiro/**",".amazonq/**",".codex/**",".junie/**",".openhands/**"]
+[[rule]]
+id = "agent-files-private"
+target = "committed_paths"
+confidence = "high"
+severity = "warn"
+globs = [".claude/settings.local.json",".claude/worktrees/**",".aider.chat.history.md",".aider.input.history"]

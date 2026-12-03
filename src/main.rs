@@ -135,6 +135,13 @@ enum Cmd {
     Verify,
     /// Show the CA certificate path, fingerprint and manual trust steps.
     Ca,
+    /// Push guard: find AI signatures (Co-Authored-By trailers, "Generated
+    /// with" lines, agent branches, committed agent files) before a git push
+    /// publishes them, and ask first. Formerly ccblind.
+    Guard {
+        #[command(subcommand)]
+        cmd: agent_door::guard::cli::GuardCmd,
+    },
 }
 
 fn data_dir() -> PathBuf {
@@ -247,10 +254,18 @@ fn child_env(port: u16, label: &str, ca: &ca::Ca) -> Vec<(String, String)> {
     ]
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let cli = Cli::parse();
+    // The guard runs inside git hooks: keep it synchronous and quick to start.
+    if let Cmd::Guard { cmd } = cli.cmd {
+        std::process::exit(agent_door::guard::cli::run(cmd));
+    }
+    tokio::runtime::Runtime::new()?.block_on(async_main(cli))
+}
+
+async fn async_main(cli: Cli) -> Result<()> {
     match cli.cmd {
+        Cmd::Guard { .. } => unreachable!(),
         Cmd::Init | Cmd::Ca => {
             let ca = ca::Ca::load_or_create(&data_dir())?;
             println!("Data directory: {}", data_dir().display());

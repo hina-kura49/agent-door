@@ -166,6 +166,53 @@ descriptions, changed definitions — hashes are kept per server in
 result is replaced by an error result, and blocked tools are removed from the
 list. The server's own HTTP(S) traffic goes through the agent-door proxy too.
 
+## Push guard: `agent-door guard`
+
+Coding agents leave traces in git: a `Co-Authored-By:` trailer, a
+`Generated with …` line, a `claude/` or `copilot/` branch, a committed
+`.claude/settings.local.json`. The push guard checks what a `git push` is about
+to publish and **asks before those traces become public history**. It never
+rewrites a commit. (This is [ccblind](https://github.com/hina-kura49/ccblind),
+merged into agent-door.)
+
+```sh
+agent-door guard install --global   # check every push in every repo (core.hooksPath)
+agent-door guard scan               # commits not pushed yet (or: guard scan main..HEAD)
+agent-door guard ignore agent-files # skip a rule in this repo (.agent-door.toml)
+agent-door guard off --here         # stop watching this repo (on to resume, drop --here for all)
+agent-door guard status             # what is watched, last pushes
+agent-door guard uninstall --global
+```
+
+- Clean push: silent. Only `info` findings (e.g. a committed `CLAUDE.md`): listed, pushed.
+- A `warn` finding: the push pauses. The menu bar app shows **Push anyway /
+  Cancel**; no answer within 30 s means Cancel. Without the app it asks
+  `[y/N]` in the terminal; with neither (GUI client, script) the push is stopped.
+  `git push --no-verify` skips the check once.
+- Setting `core.hooksPath` makes git skip `.git/hooks`, so the global hooks
+  forward `pre-commit`, `commit-msg`, `pre-push`, … to the repository's own
+  hooks. A `core.hooksPath` that isn't ours is never replaced.
+- **Coming from ccblind?** `agent-door guard install --global` takes over
+  ccblind's hooks directory, carries over its on/off settings, and keeps reading
+  `.ccblind.toml`. `agent-door guard uninstall --global` gives it back.
+
+Rules live in [`src/guard/rules.toml`](src/guard/rules.toml) (same ids as
+ccblind). Configure per repo in `.agent-door.toml`, or for all repos in
+`~/.config/agent-door/config.toml`:
+
+```toml
+[guard]
+ignore = ["agent-files"]
+
+[[guard.rule]]
+id = "my-bot"
+target = "author"            # commit_message | author | committer | branch
+regex = '(?i)my-bot@example\.com'
+```
+
+Push history and the app's questions are in
+`~/Library/Application Support/agent-door/guard/`.
+
 ## Menu bar app
 
 `AgentDoor.app` starts the proxy in ask mode as soon as it opens (and keeps it

@@ -4,7 +4,8 @@
 // It reads the same audit log the CLI writes
 // (~/Library/Application Support/agent-door/audit.jsonl) and runs
 // `agent-door serve --ask --notify` as a child process. Dialogs for held
-// traffic are shown by the agent-door process itself.
+// traffic are shown by the agent-door process itself. The push guard section
+// and its approval panels are in PushGuard.swift.
 
 import AppKit
 import SwiftUI
@@ -270,6 +271,7 @@ struct ItemRow: View {
 
 struct MenuView: View {
     @ObservedObject var store: Store
+    @ObservedObject var guardStore: GuardStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -308,6 +310,8 @@ struct MenuView: View {
                 ForEach(store.items) { ItemRow(item: $0) }
             }
             Divider()
+            PushGuardSection(store: guardStore)
+            Divider()
             Button(t("Check-up (scan agents, MCP servers, skills)", "健康診断（エージェント・MCP・skill を調べる）")) { store.openScan() }
             HStack {
                 Button(t("Log in Terminal", "ターミナルで記録")) { store.openTail() }
@@ -337,12 +341,15 @@ struct MenuView: View {
 @main
 struct AgentDoorApp: App {
     @StateObject private var store = Store()
+    @StateObject private var guardStore = GuardStore()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView(store: store)
+            MenuView(store: store, guardStore: guardStore)
         } label: {
-            if store.highLastHour == 0 && store.running, let gate = gateImage {
+            if !guardStore.requests.isEmpty {
+                Image(systemName: "exclamationmark.shield.fill")
+            } else if store.highLastHour == 0 && store.running, let gate = gateImage {
                 Image(nsImage: gate)
             } else {
                 Image(systemName: icon)
