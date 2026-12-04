@@ -168,6 +168,14 @@ descriptions, changed definitions — hashes are kept per server in
 result is replaced by an error result, and blocked tools are removed from the
 list. The server's own HTTP(S) traffic goes through the agent-door proxy too.
 
+`agent-door mcp` prints nothing to the terminal: its stdout is the MCP channel
+and its stderr ends up in the agent's MCP log, so findings go only to the audit
+log. Read them with `agent-door tail` (or `agent-door tail -f` in another
+terminal), in the menu bar app, or as a macOS notification with `--notify`.
+In ask mode you also get the dialog. Each wrapper process logs a finding once:
+if the agent asks for `tools/list` again in the same session, the same poisoned
+description is not logged twice. A new run of the server logs it again.
+
 ## Push guard: `agent-door guard`
 
 Coding agents leave traces in git: a `Co-Authored-By:` trailer, a
