@@ -79,6 +79,10 @@ enum Cmd {
         port: u16,
         #[arg(long)]
         notify: bool,
+        /// Print findings to stderr (never stdout, the MCP channel). Most
+        /// agents put a server's stderr into their MCP log.
+        #[arg(long)]
+        echo: bool,
         /// Ask mode: hold risky traffic (secrets, injections, big uploads to
         /// new hosts) and ask in a dialog: Block / Allow this session / Always allow.
         #[arg(long)]
@@ -379,6 +383,7 @@ async fn async_main(cli: Cli) -> Result<()> {
             name,
             port,
             notify,
+            echo,
             ask,
             ask_timeout,
             command,
@@ -389,7 +394,7 @@ async fn async_main(cli: Cli) -> Result<()> {
             );
             let dir = data_dir();
             let ca = ca::Ca::load_or_create(&dir)?;
-            let (port, _running, _) = ensure_proxy(port, ask, ask_timeout, notify, false).await?;
+            let (port, _running, _) = ensure_proxy(port, ask, ask_timeout, notify, echo).await?;
             let code = mcp::run(mcp::McpConfig {
                 env: child_env(port, &format!("mcp-{label}"), &ca),
                 label,
@@ -397,6 +402,7 @@ async fn async_main(cli: Cli) -> Result<()> {
                 data_dir: dir,
                 asker: asker(ask, ask_timeout),
                 notify,
+                echo,
             })
             .await?;
             std::process::exit(code);
