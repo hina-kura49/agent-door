@@ -42,6 +42,8 @@ pub struct McpConfig {
     pub data_dir: PathBuf,
     pub asker: Option<Arc<dyn Asker>>,
     pub notify: bool,
+    /// Print findings to stderr (stdout is the MCP channel).
+    pub echo: bool,
 }
 
 struct Pending {
@@ -117,7 +119,7 @@ pub async fn run(cfg: McpConfig) -> Result<i32> {
     let ctx = Arc::new(Ctx {
         host: format!("mcp:{}", cfg.label),
         label: cfg.label.clone(),
-        rec: Recorder::new(audit, cfg.notify, false),
+        rec: Recorder::new(audit, cfg.notify, cfg.echo),
         gate: cfg.asker.clone().map(|a| Gate::new(a, &cfg.data_dir)),
         process,
         data_dir: cfg.data_dir.clone(),
