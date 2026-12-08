@@ -1,6 +1,6 @@
 //! `agent-door guard …` subcommands.
 
-use super::{config, git, hooks, rules, scan, watch};
+use super::{claude, config, git, hooks, rules, scan, watch};
 use clap::Subcommand;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,16 +21,23 @@ pub enum GuardCmd {
     /// Check every push: add a pre-push hook to this repo, or with --global
     /// to every repo (git config --global core.hooksPath, plus the
     /// config-based hook hook.agent-door-guard where git supports it). Takes
-    /// over from `ccblind install --global` if it is set up.
+    /// over from `ccblind install --global` if it is set up. With --claude:
+    /// add a Claude Code PreToolUse hook (~/.claude/settings.json) that stops
+    /// AI signatures in PR bodies, comments and commit messages before the
+    /// tool runs.
     Install {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "claude")]
         global: bool,
+        #[arg(long)]
+        claude: bool,
     },
     /// Remove the hook (with --global: the global hooks directory and the
-    /// config-based hook).
+    /// config-based hook; with --claude: the Claude Code hook).
     Uninstall {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "claude")]
         global: bool,
+        #[arg(long)]
+        claude: bool,
     },
     /// Turn watching on for every repo, or just this one.
     On {
@@ -51,7 +58,8 @@ pub enum GuardCmd {
     },
     /// List the rules in effect here.
     Rules,
-    /// Called by the git hooks: `guard hook pre-push <remote> <url>`.
+    /// Called by the git hooks (`guard hook pre-push <remote> <url>`) and by
+    /// Claude Code (`guard hook pre-tool-use`, hook input on stdin).
     #[command(hide = true)]
     Hook {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -107,10 +115,12 @@ pub fn run_in(
                 strict && findings.iter().any(|f| f.severity == "warn"),
             ))
         }
-        GuardCmd::Install { global: true } => hooks::install_global(err),
-        GuardCmd::Install { global: false } => hooks::install_repo(dir, err),
-        GuardCmd::Uninstall { global: true } => hooks::uninstall_global(err),
-        GuardCmd::Uninstall { global: false } => hooks::uninstall_repo(dir, err),
+        GuardCmd::Install { claude: true, .. } => claude::install(err),
+        GuardCmd::Install { global: true, .. } => hooks::install_global(err),
+        GuardCmd::Install { .. } => hooks::install_repo(dir, err),
+        GuardCmd::Uninstall { claude: true, .. } => claude::uninstall(err),
+        GuardCmd::Uninstall { global: true, .. } => hooks::uninstall_global(err),
+        GuardCmd::Uninstall { .. } => hooks::uninstall_repo(dir, err),
         GuardCmd::On { here } => set(dir, true, here, err),
         GuardCmd::Off { here } => set(dir, false, here, err),
         GuardCmd::Status => {
@@ -136,6 +146,15 @@ pub fn run_in(
                     "not installed (agent-door guard install --global)".into()
                 } else {
                     "not supported by this git (repositories with their own core.hooksPath are not covered)".into()
+                }
+            )?;
+            writeln!(
+                out,
+                "Claude Code hook: {}",
+                if claude::installed() {
+                    format!("installed ({})", claude::settings_path().display())
+                } else {
+                    "not installed (agent-door guard install --claude)".into()
                 }
             )?;
             if let Some(rh) = hooks::repo_hooks_path(dir) {
@@ -221,12 +240,20 @@ pub fn run_in(
             Ok(0)
         }
         GuardCmd::Hook { args } => {
-            if args.first().map(String::as_str) != Some("pre-push") {
-                writeln!(err, "usage: agent-door guard hook pre-push <remote> <url>")?;
+            let event = args.first().map(String::as_str);
+            if !matches!(event, Some("pre-push" | "pre-tool-use")) {
+                writeln!(
+                    err,
+                    "usage: agent-door guard hook pre-push <remote> <url>\n       \
+                     agent-door guard hook pre-tool-use < hook-input.json"
+                )?;
                 return Ok(2);
             }
             let mut stdin = Vec::new();
             let _ = std::io::stdin().read_to_end(&mut stdin);
+            if event == Some("pre-tool-use") {
+                return Ok(claude::pre_tool_use(&stdin, out));
+            }
             Ok(hooks::pre_push(dir, &args[1..], &stdin, err))
         }
     }

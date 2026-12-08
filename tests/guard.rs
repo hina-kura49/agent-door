@@ -634,3 +634,290 @@ fn config_hook_covers_repos_with_their_own_hooks_path() {
     assert_eq!(text(&cmd.stdout), "");
     assert_eq!(env.global_hooks_path(), None);
 }
+
+// --- Claude Code PreToolUse hook ---------------------------------------------
+
+// Test data: the signatures an agent leaves, which the hook must catch.
+const TEST_GENERATED_LINE: &str = "Generated with [Claude Code](https://claude.com/claude-code)";
+const TEST_COAUTHOR_LINE: &str = "Co-Authored-By: Claude <noreply@anthropic.com>";
+
+impl Env {
+    /// Run `agent-door guard hook pre-tool-use` with this hook input; returns
+    /// the parsed answer (None when the call is let through).
+    fn pre_tool_use(&self, cwd: &Path, tool: &str, input: Value) -> Option<Value> {
+        use std::io::Write as _;
+        let hook_input = serde_json::json!({
+            "session_id": "test",
+            "cwd": cwd,
+            "hook_event_name": "PreToolUse",
+            "tool_name": tool,
+            "tool_input": input,
+        });
+        let mut child = self
+            .cmd(DOOR, cwd)
+            .args(["guard", "hook", "pre-tool-use"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(hook_input.to_string().as_bytes())
+            .unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+        let out = text(&o.stdout);
+        (!out.trim().is_empty()).then(|| serde_json::from_str(out.trim()).unwrap())
+    }
+}
+
+fn denied_for(answer: &Option<Value>, rule: &str) -> bool {
+    let Some(a) = answer else { return false };
+    let o = &a["hookSpecificOutput"];
+    o["hookEventName"] == "PreToolUse"
+        && o["permissionDecision"] == "deny"
+        && o["permissionDecisionReason"]
+            .as_str()
+            .is_some_and(|r| r.contains(rule) && r.contains("Remove those lines"))
+}
+
+#[test]
+fn claude_hook_stops_signatures_in_published_text() {
+    let env = Env::new();
+    let repo = env.repo("pub");
+    let bash = |c: String| serde_json::json!({ "command": c });
+
+    // (a) gh pr create with the line in --body
+    let a = env.pre_tool_use(
+        &repo,
+        "Bash",
+        bash(format!(
+            "gh pr create --title x --body \"Summary\n\n\u{1f916} {TEST_GENERATED_LINE}\""
+        )),
+    );
+    assert!(denied_for(&a, "claude-generated-line"), "{a:?}");
+    let reason = a.unwrap()["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(reason.contains("Generated with [Claude Code]"), "{reason}");
+
+    // (b) the trailer in a --body-file (relative to cwd)
+    std::fs::write(
+        repo.join("body.md"),
+        format!("Fix it\n\n{TEST_COAUTHOR_LINE}\n"),
+    )
+    .unwrap();
+    let b = env.pre_tool_use(
+        &repo,
+        "Bash",
+        bash("gh pr create -t x --body-file body.md".into()),
+    );
+    assert!(denied_for(&b, "claude-coauthor"), "{b:?}");
+    // an unreadable file is let through
+    assert!(
+        env.pre_tool_use(
+            &repo,
+            "Bash",
+            bash("gh pr create -t x --body-file missing.md".into())
+        )
+        .is_none()
+    );
+
+    // (c) a heredoc commit message
+    let c = env.pre_tool_use(
+        &repo,
+        "Bash",
+        bash(format!(
+            "git commit -m \"$(cat <<'EOF'\nAdd login\n\n{TEST_COAUTHOR_LINE}\nEOF\n)\""
+        )),
+    );
+    assert!(denied_for(&c, "claude-coauthor"), "{c:?}");
+
+    // (d) clean or unrelated calls pass
+    for cmd in [
+        "gh pr create --title x --body \"Adds login\"",
+        "ls -la",
+        // not a publishing command, even with the line in it
+        &format!("echo '{TEST_GENERATED_LINE}' | grep -c Generated"),
+    ] {
+        assert!(
+            env.pre_tool_use(&repo, "Bash", bash(cmd.into())).is_none(),
+            "{cmd}"
+        );
+    }
+    assert!(
+        env.pre_tool_use(&repo, "Read", serde_json::json!({ "file_path": "/x" }))
+            .is_none()
+    );
+
+    // (e) an MCP tool that writes
+    let e = env.pre_tool_use(
+        &repo,
+        "mcp__linear__save_comment",
+        serde_json::json!({ "issueId": "X-1", "body": format!("Done.\n\n{TEST_GENERATED_LINE}") }),
+    );
+    assert!(denied_for(&e, "claude-generated-line"), "{e:?}");
+    // ... and one that only reads
+    assert!(
+        env.pre_tool_use(
+            &repo,
+            "mcp__linear__list_comments",
+            serde_json::json!({ "query": TEST_GENERATED_LINE })
+        )
+        .is_none()
+    );
+
+    // Existing ways to switch it off apply: a repo ignore, then guard off.
+    std::fs::write(
+        repo.join(".agent-door.toml"),
+        "[guard]\nignore = [\"claude-generated-line\"]\n",
+    )
+    .unwrap();
+    assert!(
+        env.pre_tool_use(
+            &repo,
+            "mcp__linear__save_comment",
+            serde_json::json!({ "body": TEST_GENERATED_LINE })
+        )
+        .is_none()
+    );
+    assert!(
+        env.door(&repo, &["guard", "off", "--here"])
+            .status
+            .success()
+    );
+    assert!(
+        env.pre_tool_use(&repo, "Bash", bash("git commit -F body.md".into()))
+            .is_none()
+    );
+
+    // Garbage on stdin: let through.
+    let o = env
+        .cmd(DOOR, &repo)
+        .args(["guard", "hook", "pre-tool-use"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
+}
+
+#[test]
+fn install_claude_hook_in_settings() {
+    let env = Env::new();
+    let dir = env.home().join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = dir.join("settings.json");
+    // the layout Claude Code itself writes (JSON.stringify with 2 spaces)
+    let original = r#"{
+  "model": "opus",
+  "permissions": {
+    "allow": [
+      "Bash(ls:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "my-own-hook"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "say done"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+    std::fs::write(&settings, original).unwrap();
+
+    for _ in 0..2 {
+        let o = env.door(env.tmp.path(), &["guard", "install", "--claude"]);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+    }
+    let t = std::fs::read_to_string(&settings).unwrap();
+    assert_eq!(t.matches("guard hook pre-tool-use").count(), 1, "{t}");
+    let v: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(v["model"], "opus");
+    assert_eq!(v["permissions"]["allow"][0], "Bash(ls:*)");
+    assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "say done");
+    let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(pre[0]["hooks"][0]["command"], "my-own-hook");
+    assert_eq!(pre[1]["matcher"], "Bash|mcp__.*");
+    // key order is kept
+    assert!(t.find("\"model\"").unwrap() < t.find("\"permissions\"").unwrap());
+    // a copy of the original was kept
+    let baks: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+        .collect();
+    assert_eq!(baks.len(), 1);
+    assert_eq!(std::fs::read_to_string(baks[0].path()).unwrap(), original);
+
+    let o = env.door(env.tmp.path(), &["guard", "status"]);
+    assert!(text(&o.stdout).contains("Claude Code hook: installed"));
+
+    // The installed command works as Claude Code would run it.
+    let cmd = pre[1]["hooks"][0]["command"].as_str().unwrap().to_string();
+    let input = serde_json::json!({
+        "cwd": env.tmp.path(),
+        "tool_name": "Bash",
+        "tool_input": { "command": format!("gh issue comment 1 --body '{TEST_GENERATED_LINE}'") },
+    });
+    let mut child = env
+        .cmd("sh", env.tmp.path())
+        .args(["-c", &cmd])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write as _;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+    }
+    let o = child.wait_with_output().unwrap();
+    assert!(text(&o.stdout).contains("\"deny\""), "{}", text(&o.stdout));
+
+    let o = env.door(env.tmp.path(), &["guard", "uninstall", "--claude"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), original);
+    let o = env.door(env.tmp.path(), &["guard", "status"]);
+    assert!(text(&o.stdout).contains("Claude Code hook: not installed"));
+
+    // No settings.json yet: created with just the hook.
+    std::fs::remove_file(&settings).unwrap();
+    assert!(
+        env.door(env.tmp.path(), &["guard", "install", "--claude"])
+            .status
+            .success()
+    );
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+    // Broken JSON is never overwritten.
+    std::fs::write(&settings, "{ not json").unwrap();
+    let o = env.door(env.tmp.path(), &["guard", "install", "--claude"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{ not json");
+}

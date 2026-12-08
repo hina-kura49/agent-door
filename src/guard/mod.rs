@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! ~/.config/agent-door/hooks/                 global hooks (core.hooksPath)
+//! ~/.claude/settings.json                     hooks.PreToolUse entry (guard install --claude)
 //! ~/.config/agent-door/config.toml            [guard] ignore / [[guard.rule]] for every repo
 //! <repo>/.agent-door.toml                     [guard] for one repo (.ccblind.toml is read too)
 //! <data>/guard/state.json                     {"disabled": false, "disabled_repos": [...]}
@@ -17,6 +18,7 @@
 //!
 //! `<data>` is `~/Library/Application Support/agent-door` (or `$AGENT_DOOR_HOME`).
 
+pub mod claude;
 pub mod cli;
 pub mod config;
 pub mod git;
