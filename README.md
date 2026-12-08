@@ -196,6 +196,8 @@ agent-door guard ignore agent-files # skip a rule in this repo (.agent-door.toml
 agent-door guard off --here         # stop watching this repo (on to resume, drop --here for all)
 agent-door guard status             # what is watched, this repo's core.hooksPath, last pushes
 agent-door guard uninstall --global
+agent-door guard install --claude   # also stop signatures in PR bodies, comments, … (Claude Code hook)
+agent-door guard uninstall --claude
 ```
 
 - Clean push: silent. Only `info` findings (e.g. a committed `CLAUDE.md`): listed, pushed.
@@ -216,6 +218,24 @@ agent-door guard uninstall --global
   git. `agent-door guard status` (inside a repository) and `agent-door scan`
   tell you when a repository's pushes are not checked, and when its
   `core.hooksPath` points to a directory that no longer exists.
+- **Text that never goes through `git push`.** PR and issue bodies, comments
+  and release notes (`gh pr create --body …`, `gh api -f body=…`, MCP tools
+  for GitHub, Linear, Slack, …) are published directly. `agent-door guard
+  install --claude` adds a `PreToolUse` hook (matcher `Bash|mcp__.*`) to
+  `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); a copy of
+  the old file is kept next to it, other settings and hooks are left as they
+  are, and running it twice adds it once. Before a tool call runs, the hook
+  reads the text it would publish: for Bash, only `gh pr|issue|release|gist …`,
+  `gh api` and `git commit|tag|notes|merge`, including heredocs and files
+  passed with `--body-file`, `-F`, `--input`, `--notes-file` or `-F key=@file`;
+  for MCP tools, every string in the input of tools whose name says they write
+  (`create`, `update`, `comment`, `save`, `send`, `reply`, …, but not `get` /
+  `list` / `search`). It uses the guard's text rules (commit message and PR
+  body rules; not the branch, author or file rules). On a match the call is
+  denied (`permissionDecision: "deny"`), and the reason names each line and
+  rule and asks the agent to remove those lines and try again. Everything else
+  passes silently. `guard off`, `guard ignore` and `.agent-door.toml` apply
+  here too.
 - **Coming from ccblind?** `agent-door guard install --global` takes over
   ccblind's hooks directory, carries over its on/off settings, and keeps reading
   `.ccblind.toml`. `agent-door guard uninstall --global` gives it back.

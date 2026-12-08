@@ -101,6 +101,7 @@ pub fn run(home: &Path, project: &Path) -> Report {
 
     c.codex(&h(".codex/config.toml"));
     c.push_guard(project);
+    c.claude_signature_hook(home);
 
     let mut docs = vec![
         ("Claude Code", h(".claude/CLAUDE.md")),
@@ -530,6 +531,40 @@ impl Checkup {
                 },
             );
         }
+    }
+
+    /// With the push guard on, PR bodies and comments sent with `gh` or MCP
+    /// tools still skip it; the Claude Code hook covers those.
+    fn claude_signature_hook(&mut self, home: &Path) {
+        use crate::guard::{claude, hooks};
+        // Only for people using the global push guard (its hooks directory).
+        let guard = std::fs::read_to_string(home.join(".config/agent-door/hooks/pre-push"))
+            .is_ok_and(|t| t.contains(hooks::GLOBAL_MARK));
+        if !guard {
+            return;
+        }
+        let settings = home.join(".claude/settings.json");
+        let v = std::fs::read_to_string(&settings)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .unwrap_or(Value::Null);
+        if claude::installed_in(&v) {
+            return;
+        }
+        self.add(
+            Severity::Low,
+            "guard.no_claude_hook",
+            "Claude Code",
+            &format!("{} › hooks.PreToolUse", show(&settings)),
+            m(
+                "push の見張りはありますが、gh や MCP で出す PR の本文・コメントの AI の署名は見ていません",
+                "The push guard is on, but PR bodies and comments sent with gh or MCP tools are not checked for AI signatures",
+            ),
+            m(
+                "agent-door guard install --claude で Claude Code の hook を足してください",
+                "Add the Claude Code hook: agent-door guard install --claude",
+            ),
+        );
     }
 
     fn instructions(&mut self, agent: &str, path: &Path) {
