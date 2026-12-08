@@ -1,8 +1,9 @@
 //! `agent-door scan`: a local check-up of the AI agents set up on this Mac.
 //!
 //! Reads agent and MCP config files, instruction files and skills, and
-//! reports risky settings. Nothing is executed (MCP servers are not started)
-//! and nothing leaves the machine.
+//! reports risky settings. Nothing is executed (MCP servers are not started;
+//! only read-only `git config` / `git hook list` queries are run for the push
+//! guard check) and nothing leaves the machine.
 
 use crate::detect::{Severity, injection, redact, secrets};
 use regex::Regex;
@@ -99,6 +100,7 @@ pub fn run(home: &Path, project: &Path) -> Report {
     }
 
     c.codex(&h(".codex/config.toml"));
+    c.push_guard(project);
 
     let mut docs = vec![
         ("Claude Code", h(".claude/CLAUDE.md")),
@@ -471,6 +473,62 @@ impl Checkup {
                     self.mcp_server(agent, &format!("{place} › mcp_servers.{name}"), name, &j);
                 }
             }
+        }
+    }
+
+    /// A repository with its own core.hooksPath (husky and the like) skips
+    /// the global hooks directory; only the config-based hook reaches it.
+    fn push_guard(&mut self, project: &Path) {
+        use crate::guard::hooks;
+        let Some(rh) = hooks::repo_hooks_path(project) else {
+            return;
+        };
+        let place = format!("{} › core.hooksPath", show(project));
+        if !rh.exists {
+            self.add(
+                Severity::Low,
+                "git.hooks_path_missing",
+                "git",
+                &place,
+                m(
+                    &format!(
+                        "core.hooksPath が存在しない場所（{}）を指していて、このリポジトリの git フックは動いていません",
+                        rh.path
+                    ),
+                    &format!(
+                        "core.hooksPath points to {}, which does not exist: none of this repository's hook scripts run",
+                        rh.path
+                    ),
+                ),
+                m(
+                    "git config --unset core.hooksPath で外すか、正しい場所に直してください",
+                    "Remove it (git config --unset core.hooksPath) or point it to the right place",
+                ),
+            );
+        }
+        let guarded = hooks::global_installed() || hooks::config_hook_installed();
+        if guarded && !hooks::config_hook_active(project) {
+            self.add(
+                Severity::Medium,
+                "guard.not_covered",
+                "agent-door",
+                &place,
+                m(
+                    "このリポジトリは自分の core.hooksPath を持つため、agent-door の push の見張りが動きません",
+                    "This repository has its own core.hooksPath, so agent-door's push guard does not run here",
+                ),
+                if hooks::config_hooks_supported() {
+                    m(
+                        "agent-door guard install --global をもう一度実行してください（設定の hook を足します）",
+                        "Run agent-door guard install --global again (it adds the config-based hook)",
+                    )
+                } else {
+                    m(
+                        "git を新しくして agent-door guard install --global をもう一度実行するか、このリポジトリで agent-door guard install を実行してください",
+                        "Update git and run agent-door guard install --global again, or run agent-door guard install here",
+                    )
+                },
+            );
         }
     }
 

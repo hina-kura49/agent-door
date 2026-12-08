@@ -19,13 +19,15 @@ pub enum GuardCmd {
         json: bool,
     },
     /// Check every push: add a pre-push hook to this repo, or with --global
-    /// to every repo (git config --global core.hooksPath). Takes over from
-    /// `ccblind install --global` if it is set up.
+    /// to every repo (git config --global core.hooksPath, plus the
+    /// config-based hook hook.agent-door-guard where git supports it). Takes
+    /// over from `ccblind install --global` if it is set up.
     Install {
         #[arg(long)]
         global: bool,
     },
-    /// Remove the hook (with --global: the global hooks directory).
+    /// Remove the hook (with --global: the global hooks directory and the
+    /// config-based hook).
     Uninstall {
         #[arg(long)]
         global: bool,
@@ -122,6 +124,39 @@ pub fn run_in(
                     "not installed (agent-door guard install --global)".into()
                 }
             )?;
+            writeln!(
+                out,
+                "config hook: {}",
+                if hooks::config_hook_installed() {
+                    format!(
+                        "installed (hook.{}; covers repositories with their own core.hooksPath)",
+                        hooks::CONFIG_HOOK
+                    )
+                } else if hooks::config_hooks_supported() {
+                    "not installed (agent-door guard install --global)".into()
+                } else {
+                    "not supported by this git (repositories with their own core.hooksPath are not covered)".into()
+                }
+            )?;
+            if let Some(rh) = hooks::repo_hooks_path(dir) {
+                writeln!(out, "this repository's core.hooksPath: {}", rh.path)?;
+                if !rh.exists {
+                    writeln!(
+                        out,
+                        "  warning: {} does not exist, so none of this repository's hook scripts run",
+                        rh.resolved.display()
+                    )?;
+                }
+                writeln!(
+                    out,
+                    "  push guard here: {}",
+                    if hooks::config_hook_active(dir) {
+                        "on (config hook)"
+                    } else {
+                        "not covered (git skips the global hooks directory here)"
+                    }
+                )?;
+            }
             writeln!(
                 out,
                 "watching every push: {}",

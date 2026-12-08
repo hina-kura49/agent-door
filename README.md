@@ -190,11 +190,11 @@ rewrites a commit. (This is [ccblind](https://github.com/hina-kura49/ccblind),
 merged into agent-door.)
 
 ```sh
-agent-door guard install --global   # check every push in every repo (core.hooksPath)
+agent-door guard install --global   # check every push in every repo (core.hooksPath + hook.agent-door-guard)
 agent-door guard scan               # commits not pushed yet (or: guard scan main..HEAD)
 agent-door guard ignore agent-files # skip a rule in this repo (.agent-door.toml)
 agent-door guard off --here         # stop watching this repo (on to resume, drop --here for all)
-agent-door guard status             # what is watched, last pushes
+agent-door guard status             # what is watched, this repo's core.hooksPath, last pushes
 agent-door guard uninstall --global
 ```
 
@@ -206,6 +206,16 @@ agent-door guard uninstall --global
 - Setting `core.hooksPath` makes git skip `.git/hooks`, so the global hooks
   forward `pre-commit`, `commit-msg`, `pre-push`, … to the repository's own
   hooks. A `core.hooksPath` that isn't ours is never replaced.
+- Repositories with their own `core.hooksPath` (husky, lefthook, …) skip the
+  global hooks directory. Where git supports config-based hooks
+  (`hook.<name>.command`, see `git help hook`), `install --global` also adds
+  `hook.agent-door-guard.event = pre-push` to your global git config, which git
+  runs in every repository, before the repository's own `pre-push`. A push is
+  checked once, not twice. With an older git, `install --global` says those
+  repositories are not covered; use `agent-door guard install` there or update
+  git. `agent-door guard status` (inside a repository) and `agent-door scan`
+  tell you when a repository's pushes are not checked, and when its
+  `core.hooksPath` points to a directory that no longer exists.
 - **Coming from ccblind?** `agent-door guard install --global` takes over
   ccblind's hooks directory, carries over its on/off settings, and keeps reading
   `.ccblind.toml`. `agent-door guard uninstall --global` gives it back.

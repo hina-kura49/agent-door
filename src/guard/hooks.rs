@@ -1,5 +1,6 @@
 //! Git hooks: the per-repo pre-push hook, the global hooks directory
-//! (taking over from ccblind when it is installed), and the pre-push check.
+//! (taking over from ccblind when it is installed), the global config-based
+//! hook (`hook.agent-door-guard.*`), and the pre-push check.
 
 use super::scan::Finding;
 use super::{config, git, rules, scan, watch};
@@ -35,6 +36,14 @@ pub const PASS_THROUGH: &[&str] = &[
     "pre-auto-gc",
     "sendemail-validate",
 ];
+
+/// Name of the config-based hook (`hook.<name>.event` / `hook.<name>.command`
+/// in the global git config). Git runs config-based hooks even in repositories
+/// with their own core.hooksPath (husky and the like), which the global hooks
+/// directory can't reach.
+pub const CONFIG_HOOK: &str = "agent-door-guard";
+/// Set by the config-based hook's command, so the check knows how it was run.
+const VIA_ENV: &str = "AGENT_DOOR_GUARD_VIA";
 
 pub fn global_hooks_dir() -> PathBuf {
     super::config_dir().join("hooks")
@@ -199,6 +208,133 @@ pub fn global_installed() -> bool {
     global_get("core.hooksPath").is_some_and(|c| same_dir(&c, &global_hooks_dir()))
 }
 
+// --- config-based hook -------------------------------------------------------
+
+/// The shell one-liner for `hook.agent-door-guard.command`. Git appends
+/// `"$@"` (remote name and URL) to it and feeds the push lines on stdin. Like
+/// the hook scripts it does nothing if agent-door has been removed.
+pub fn config_hook_command(exe: &Path) -> String {
+    format!(
+        "door={}; [ -x \"$door\" ] || door=agent-door; \
+         command -v \"$door\" >/dev/null 2>&1 || exit 0; \
+         {VIA_ENV}=config; export {VIA_ENV}; \
+         exec \"$door\" guard hook pre-push",
+        sh_quote(&exe.display().to_string())
+    )
+}
+
+/// `git hook list pre-push` in `dir`: the names of the config-based hooks git
+/// will run (disabled ones are listed as `disabled\t<name>`), and
+/// `hook from hookdir` for a script. None when git has no `git hook list`.
+fn hook_list(dir: &Path, env: &[(&str, &Path)]) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .args(["hook", "list", "pre-push"])
+        .envs(env.iter().copied())
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // exit 1 just means "no hooks for this event"
+    matches!(out.status.code(), Some(0 | 1))
+        .then(|| text.lines().map(|l| l.trim().to_string()).collect())
+}
+
+/// Does this git run config-based hooks? Asked of git itself, with a probe
+/// hook in a throwaway global config, rather than guessed from the version.
+/// (Outside a repository git ignores hooks given with `-c`, so a file it is.)
+pub fn config_hooks_supported() -> bool {
+    let tmp = std::env::temp_dir();
+    let probe = tmp.join(format!("agent-door-hook-probe-{}", std::process::id()));
+    if fs::write(
+        &probe,
+        "[hook \"agent-door-probe\"]\n\tevent = pre-push\n\tcommand = true\n",
+    )
+    .is_err()
+    {
+        return false;
+    }
+    let found = hook_list(&tmp, &[("GIT_CONFIG_GLOBAL", &probe)])
+        .is_some_and(|l| l.iter().any(|n| n == "agent-door-probe"));
+    let _ = fs::remove_file(&probe);
+    found
+}
+
+/// Is `hook.agent-door-guard.command` in the global git config?
+pub fn config_hook_installed() -> bool {
+    global_get(&format!("hook.{CONFIG_HOOK}.command")).is_some()
+}
+
+/// Will git run the config-based hook on a push from `dir`? (Installed,
+/// supported by this git, and not disabled for the repository.)
+pub fn config_hook_active(dir: &Path) -> bool {
+    hook_list(dir, &[]).is_some_and(|l| l.iter().any(|n| n == CONFIG_HOOK))
+}
+
+fn install_config_hook(exe: &Path) -> anyhow::Result<()> {
+    global_set(&[
+        "--replace-all",
+        &format!("hook.{CONFIG_HOOK}.event"),
+        "pre-push",
+    ])?;
+    global_set(&[
+        "--replace-all",
+        &format!("hook.{CONFIG_HOOK}.command"),
+        &config_hook_command(exe),
+    ])
+}
+
+/// Remove `hook.agent-door-guard.*` from the global config. True if it was there.
+fn uninstall_config_hook() -> bool {
+    Command::new("git")
+        .args(["config", "--global", "--remove-section"])
+        .arg(format!("hook.{CONFIG_HOOK}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A repository's own core.hooksPath (set in its config, not the global one).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepoHooksPath {
+    /// As git reads it (`~` expanded).
+    pub path: String,
+    /// The directory it points to (relative paths are relative to the work tree).
+    pub resolved: PathBuf,
+    pub exists: bool,
+}
+
+pub fn repo_hooks_path(dir: &Path) -> Option<RepoHooksPath> {
+    let out = git::run(
+        dir,
+        &[
+            "config",
+            "--type=path",
+            "--show-scope",
+            "--get",
+            "core.hooksPath",
+        ],
+    )
+    .ok()?;
+    let (scope, path) = out.split_once('\t')?;
+    if matches!(scope, "global" | "system") || path.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(path);
+    let resolved = if p.is_absolute() {
+        p
+    } else {
+        git::toplevel(dir).ok()?.join(p)
+    };
+    Some(RepoHooksPath {
+        path: path.to_string(),
+        exists: resolved.is_dir(),
+        resolved,
+    })
+}
+
 pub fn install_global(err: &mut dyn Write) -> anyhow::Result<i32> {
     let d = global_hooks_dir();
     let cur = global_get("core.hooksPath");
@@ -264,15 +400,34 @@ pub fn install_global(err: &mut dyn Write) -> anyhow::Result<i32> {
     }
     writeln!(
         err,
-        "agent-door guard: watching every push (git config --global core.hooksPath {})\n  \
-         repositories with their own core.hooksPath (e.g. husky) are not covered; \
-         use `agent-door guard install` there",
+        "agent-door guard: watching every push (git config --global core.hooksPath {})",
         d.display()
     )?;
+    if config_hooks_supported() {
+        install_config_hook(&exe)?;
+        writeln!(
+            err,
+            "  and git config --global hook.{CONFIG_HOOK}.event pre-push, so repositories\n  \
+             with their own core.hooksPath (e.g. husky) are checked too"
+        )?;
+    } else {
+        writeln!(
+            err,
+            "  repositories with their own core.hooksPath (e.g. husky) are not covered:\n  \
+             this git has no config-based hooks (hook.<name>.command). Update git and run\n  \
+             `agent-door guard install --global` again, or use `agent-door guard install` there"
+        )?;
+    }
     Ok(0)
 }
 
 pub fn uninstall_global(err: &mut dyn Write) -> anyhow::Result<i32> {
+    if uninstall_config_hook() {
+        writeln!(
+            err,
+            "agent-door guard: removed hook.{CONFIG_HOOK} from your global git config"
+        )?;
+    }
     let d = global_hooks_dir();
     let cur = global_get("core.hooksPath");
     let mut state = watch::load_state();
@@ -456,10 +611,18 @@ fn decide(
 }
 
 /// `agent-door guard hook pre-push <remote> <url>` with git's stdin.
+///
+/// One push can reach us twice: from the config-based hook, and from a hook
+/// script (the global hooks directory, the per-repo hook, or a line in a husky
+/// hook). The config-based hook checks; a script checks only when git won't
+/// run the config-based hook for this repository.
 pub fn pre_push(dir: &Path, args: &[String], stdin: &[u8], err: &mut dyn Write) -> i32 {
     let remote = args.first().cloned().unwrap_or_default();
     let url = args.get(1).cloned().unwrap_or_default();
-    if let Ok(repo) = git::toplevel(dir)
+    let via_config = std::env::var(VIA_ENV).is_ok_and(|v| v == "config");
+    let check = via_config || !config_hook_active(dir);
+    if check
+        && let Ok(repo) = git::toplevel(dir)
         && watch::is_watched(&repo)
     {
         let rc = check_push(
@@ -474,7 +637,8 @@ pub fn pre_push(dir: &Path, args: &[String], stdin: &[u8], err: &mut dyn Write) 
             return rc;
         }
     }
-    if !via_global_dir(dir) {
+    // git runs the hook scripts itself after the config-based hook.
+    if via_config || !via_global_dir(dir) {
         return 0;
     }
     let Some(own) = own_hook(dir, "pre-push") else {
