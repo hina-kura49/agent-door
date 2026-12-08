@@ -485,3 +485,152 @@ fn per_repo_hook() {
         Some(1)
     );
 }
+
+/// Does the git on PATH run config-based hooks (hook.<name>.command)?
+fn git_has_config_hooks(env: &Env) -> bool {
+    // inside a repository, where git honours hooks given with -c
+    let dir = env.tmp.path().join("probe");
+    env.git_ok(env.tmp.path(), &["init", "-q", dir.to_str().unwrap()]);
+    let o = env.git(
+        &dir,
+        &[
+            "-c",
+            "hook.probe.event=pre-push",
+            "-c",
+            "hook.probe.command=true",
+            "hook",
+            "list",
+            "pre-push",
+        ],
+    );
+    text(&o.stdout).lines().any(|l| l.trim() == "probe")
+}
+
+#[test]
+fn config_hook_covers_repos_with_their_own_hooks_path() {
+    let env = Env::new();
+    // (a) husky-like: core.hooksPath in the repository, with a pre-push of its
+    // own that also calls agent-door (as `guard install` suggests for husky).
+    let husky_repo = env.repo("husky");
+    let husky = husky_repo.join(".husky/_");
+    std::fs::create_dir_all(&husky).unwrap();
+    std::fs::write(
+        husky.join("pre-push"),
+        "#!/bin/sh\necho \"husky-pre-push $1 $(wc -l < /dev/stdin | tr -d ' ')\" >&2\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        husky.join("pre-push"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    env.git_ok(&husky_repo, &["config", "core.hooksPath", ".husky/_"]);
+    // (b) core.hooksPath pointing nowhere (a moved checkout).
+    let stale = env.repo("stale");
+    env.git_ok(
+        &stale,
+        &["config", "core.hooksPath", "/nonexistent/old/.husky/_"],
+    );
+    // (c) no core.hooksPath of its own.
+    let plain = env.repo("plain");
+
+    let supported = git_has_config_hooks(&env);
+    if std::env::var_os("AGENT_DOOR_REQUIRE_CONFIG_HOOKS").is_some() {
+        assert!(supported, "this git has no config-based hooks");
+    }
+    let o = env.door(&plain, &["guard", "install", "--global"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let cmd = env.git(
+        env.tmp.path(),
+        &[
+            "config",
+            "--global",
+            "--get",
+            "hook.agent-door-guard.command",
+        ],
+    );
+    let status = text(&env.door(&stale, &["guard", "status"]).stdout);
+    assert!(status.contains("this repository's core.hooksPath: /nonexistent/old/.husky/_"));
+    assert!(status.contains("does not exist"), "{status}");
+
+    if !supported {
+        // Older git: the old behaviour, and a hint.
+        assert!(text(&o.stderr).contains("no config-based hooks"));
+        assert!(!cmd.status.success());
+        assert!(status.contains("not covered"), "{status}");
+        env.commit(&husky_repo, "a.txt", SIGNED);
+        assert!(env.push(&husky_repo).status.success());
+        assert!(env.events().is_empty());
+        eprintln!("note: this git has no config-based hooks; checked the fallback only");
+        return;
+    }
+    assert!(
+        text(&o.stderr).contains("checked too"),
+        "{}",
+        text(&o.stderr)
+    );
+    assert!(cmd.status.success());
+    assert!(status.contains("config hook: installed"), "{status}");
+    assert!(status.contains("push guard here: on"), "{status}");
+
+    for (repo, name) in [(&husky_repo, "husky"), (&stale, "stale"), (&plain, "plain")] {
+        let n = env.events().len();
+        env.commit(repo, "a.txt", SIGNED);
+        let o = env.push(repo);
+        let err = text(&o.stderr);
+        assert!(!o.status.success(), "{name}: {err}");
+        assert_eq!(err.matches("nobody to ask").count(), 1, "{name}: {err}");
+        let ev = env.events();
+        assert_eq!(ev.len(), n + 1, "{name}: checked once");
+        // remote/url come from the arguments, the branch from stdin
+        let last = ev.last().unwrap();
+        assert_eq!(last["remote"], "origin", "{name}");
+        assert_eq!(last["branch"], "main", "{name}");
+        assert_eq!(last["findings"][0]["rule_id"], "claude-coauthor", "{name}");
+        if name == "husky" {
+            // husky's own pre-push still runs, with git's arguments and stdin
+            assert!(err.contains("husky-pre-push origin 1"), "{err}");
+        }
+
+        // Answered "push" in the app: one question, one event.
+        let app = FakeApp::start(env.guard_dir(), Some("push"));
+        let o = env.push(repo);
+        let seen = app.finish(&env.guard_dir());
+        assert!(o.status.success(), "{name}: {}", text(&o.stderr));
+        assert_eq!(seen.len(), 1, "{name}: asked once");
+        assert_eq!(env.events().len(), n + 2, "{name}");
+    }
+
+    // A husky hook that calls agent-door itself doesn't check a second time.
+    std::fs::write(
+        husky.join("pre-push"),
+        format!("#!/bin/sh\n{DOOR} guard hook pre-push \"$@\" || exit 1\n"),
+    )
+    .unwrap();
+    let n = env.events().len();
+    env.commit(&husky_repo, "b.txt", SIGNED);
+    let o = env.push(&husky_repo);
+    assert_eq!(text(&o.stderr).matches("nobody to ask").count(), 1);
+    assert_eq!(env.events().len(), n + 1);
+
+    // Turned off for one repository in git itself: the hook script checks.
+    env.git_ok(
+        &plain,
+        &["config", "hook.agent-door-guard.enabled", "false"],
+    );
+    let n = env.events().len();
+    env.commit(&plain, "b.txt", SIGNED);
+    let o = env.push(&plain);
+    assert_eq!(text(&o.stderr).matches("nobody to ask").count(), 1);
+    assert_eq!(env.events().len(), n + 1);
+
+    let o = env.door(&plain, &["guard", "uninstall", "--global"]);
+    assert!(o.status.success());
+    assert!(text(&o.stderr).contains("removed hook.agent-door-guard"));
+    let cmd = env.git(
+        env.tmp.path(),
+        &["config", "--global", "--get-regexp", "^hook\\."],
+    );
+    assert_eq!(text(&cmd.stdout), "");
+    assert_eq!(env.global_hooks_path(), None);
+}

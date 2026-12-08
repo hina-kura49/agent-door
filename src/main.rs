@@ -663,8 +663,8 @@ fn print_checkup(r: &checkup::Report, watching: Option<&str>, color: bool) {
                 "{} {} {}",
                 r.checked.len(),
                 t(
-                    "個のファイルを読みました。何も実行せず、どこにも送っていません。",
-                    "files read. Nothing was run, nothing was sent anywhere."
+                    "個のファイルを読みました。MCP サーバーは起動せず、どこにも送っていません。",
+                    "files read. No MCP server was started, nothing was sent anywhere."
                 ),
                 if watching.is_none() {
                     t(
