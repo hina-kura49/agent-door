@@ -33,6 +33,16 @@ impl Event {
             .unwrap_or_else(|| "?".into())
     }
 
+    /// `mcp` for messages to and from a wrapped MCP server (host `mcp:<name>`),
+    /// else `http`.
+    pub fn channel(&self) -> &'static str {
+        if self.host.starts_with("mcp:") {
+            "mcp"
+        } else {
+            "http"
+        }
+    }
+
     fn fields(&self) -> serde_json::Map<String, Value> {
         let v = json!({
             "direction": self.direction,
@@ -106,19 +116,26 @@ impl Recorder {
         self.write("finding", Value::Object(rec));
 
         if notify && max >= Severity::High {
-            let what = findings
+            let dets: Vec<&str> = findings
                 .iter()
                 .filter(|f| f.severity >= Severity::High)
                 .map(|f| f.detector.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let arrow = if ev.direction == "outbound" {
-                "→"
+                .collect();
+            let ja = crate::ask::is_japanese();
+            let (sentence, _) = crate::ask::plain_message(
+                &dets,
+                ev.direction,
+                ev.channel(),
+                &ev.who(),
+                ev.host.trim_start_matches("mcp:"),
+                ja,
+            );
+            let title = if ja {
+                "気になる動きがありました"
             } else {
-                "←"
+                "Something needs a look"
             };
-            self.notifier
-                .notify(&what, &format!("{} {arrow} {}", ev.who(), ev.host));
+            self.notifier.notify(title, &sentence);
         }
     }
 

@@ -286,39 +286,24 @@ pub struct Texts {
     pub block: &'static str,
     pub once: &'static str,
     pub always: &'static str,
-    out_http: &'static str,
-    in_http: &'static str,
-    out_mcp: &'static str,
-    in_mcp: &'static str,
-    question_out: &'static str,
-    question_in: &'static str,
     timeout_note: &'static str,
+    details: &'static str,
 }
 
 const EN: Texts = Texts {
     block: "Block",
     once: "Allow this session",
     always: "Always allow",
-    out_http: "{who} is about to send this to {host}:",
-    in_http: "{who} received content from {host} that looks like instructions aimed at an AI:",
-    out_mcp: "{who} is about to pass this to the MCP server {host}:",
-    in_mcp: "The MCP server {host} returned content that needs a look:",
-    question_out: "Send it?",
-    question_in: "Let the agent read it?",
-    timeout_note: "No answer in {secs} s = Block.",
+    timeout_note: "If you don't answer within {secs} seconds, it is stopped.",
+    details: "Details (for developers):",
 };
 
 const JA: Texts = Texts {
     block: "止める",
-    once: "この回は通す",
+    once: "今回は通す",
     always: "いつも通す",
-    out_http: "{who} が {host} へ、次のものを送ろうとしています:",
-    in_http: "{who} が {host} から受け取った内容に、AI への指示らしき文があります:",
-    out_mcp: "{who} が MCP サーバー {host} へ、次のものを渡そうとしています:",
-    in_mcp: "MCP サーバー {host} から、確認が必要な内容が返ってきました:",
-    question_out: "送りますか？",
-    question_in: "エージェントに読ませますか？",
     timeout_note: "{secs} 秒答えがなければ止めます。",
+    details: "くわしく見る（開発者向け）:",
 };
 
 /// UI language: `AGENT_DOOR_LANG`, then the macOS preferred language, then `LANG`.
@@ -395,29 +380,131 @@ fn label_in(detector: &str, ja: bool) -> String {
     if ja { j.to_string() } else { en.to_string() }
 }
 
-fn message(q: &Question, t: &Texts, secs: u64) -> String {
-    let head = match (q.channel, q.direction) {
-        ("mcp", "outbound") => t.out_mcp,
-        ("mcp", _) => t.in_mcp,
-        (_, "outbound") => t.out_http,
-        _ => t.in_http,
+/// A friendly name for the program that made the connection.
+pub fn agent_name(who: &str) -> String {
+    let base = who.split(['(', ' ']).next().unwrap_or(who).trim();
+    match base {
+        "claude" => "Claude Code".into(),
+        "codex" => "Codex".into(),
+        "gemini" => "Gemini CLI".into(),
+        "cursor" | "cursor-agent" => "Cursor".into(),
+        "aider" => "aider".into(),
+        "goose" => "Goose".into(),
+        "opencode" => "opencode".into(),
+        "" => "?".into(),
+        other => other.into(),
+    }
+}
+
+/// What kind of thing a detector found, in everyday words.
+fn plain_kind(detector: &str, ja: bool) -> &'static str {
+    let (en, j) = if detector.starts_with("secret.") {
+        (
+            "something that looks like a password or a key",
+            "パスワードや鍵のような文字",
+        )
+    } else if detector.starts_with("pii.") {
+        (
+            "personal information (an e-mail address, phone or card number…)",
+            "個人の情報（メールアドレス・電話番号・カード番号など）",
+        )
+    } else if detector == "egress.new_destination" {
+        ("a large amount of data", "大きなデータ")
+    } else if detector == "mcp.tool_poisoning" {
+        (
+            "hidden instructions for the AI in a tool's description",
+            "道具の説明に隠れた、AI への指示",
+        )
+    } else if detector == "mcp.tools_changed" {
+        (
+            "tools that changed since last time",
+            "前回から中身が変わった道具",
+        )
+    } else {
+        (
+            "text that tries to trick the AI into doing something else",
+            "AI をだまして別のことをさせようとする文",
+        )
     };
-    let mut s = head.replace("{who}", &q.who).replace("{host}", &q.host);
+    if ja { j } else { en }
+}
+
+/// One plain sentence for a held message, and the question to ask.
+/// `detectors` are the findings' detector ids (most severe first).
+pub fn plain_message(
+    detectors: &[&str],
+    direction: &str,
+    channel: &str,
+    who: &str,
+    host: &str,
+    ja: bool,
+) -> (String, String) {
+    let agent = agent_name(who);
+    let mut kinds: Vec<&str> = Vec::new();
+    for d in detectors {
+        let k = plain_kind(d, ja);
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    }
+    let what = kinds.join(if ja { "、" } else { " and " });
+    let tools_changed = detectors.iter().all(|d| *d == "mcp.tools_changed");
+    let sentence = match (channel, direction, ja) {
+        (_, "outbound", true) if channel == "mcp" => {
+            format!("{agent} が、{what}を、道具「{host}」に渡そうとしました。")
+        }
+        (_, "outbound", false) if channel == "mcp" => {
+            format!("{agent} tried to pass {what} to the tool “{host}”.")
+        }
+        (_, "outbound", true) => format!("{agent} が、{what}を外（{host}）に送ろうとしました。"),
+        (_, "outbound", false) => {
+            format!("{agent} tried to send {what} out of your Mac (to {host}).")
+        }
+        ("mcp", _, true) if tools_changed => {
+            format!("道具「{host}」の中身が、前回から変わりました。")
+        }
+        ("mcp", _, false) if tools_changed => format!("The tool “{host}” changed since last time."),
+        ("mcp", _, true) => format!("道具「{host}」から、{what}が返ってきました。"),
+        ("mcp", _, false) => format!("The tool “{host}” sent back {what}."),
+        (_, _, true) => format!("{agent} が {host} から読み込んだ内容に、{what}がありました。"),
+        (_, _, false) => format!("What {agent} read from {host} contains {what}."),
+    };
+    let question = match (direction, tools_changed, ja) {
+        ("outbound", _, true) => "止めますか？",
+        ("outbound", _, false) => "Stop it?",
+        (_, true, true) => "変わった道具を使わせずに止めますか？",
+        (_, true, false) => "Stop the changed tools from being used?",
+        (_, false, true) => "AI に読ませずに止めますか？",
+        (_, false, false) => "Stop the AI from reading it?",
+    };
+    (sentence, question.to_string())
+}
+
+fn message(q: &Question, t: &Texts, secs: u64) -> String {
+    message_in(q, t, secs, std::ptr::eq(t, &JA))
+}
+
+fn message_in(q: &Question, t: &Texts, secs: u64, ja: bool) -> String {
+    let dets: Vec<&str> = q.findings.iter().map(|f| f.detector.as_str()).collect();
+    let (sentence, question) = plain_message(&dets, q.direction, q.channel, &q.who, &q.host, ja);
+    let mut s = format!("{sentence}\n\n{question}\n");
+    s.push_str(&t.timeout_note.replace("{secs}", &secs.to_string()));
+    // The technical part, for people who want it.
     s.push_str("\n\n");
+    s.push_str(t.details);
+    s.push('\n');
     for f in q.findings.iter().take(6) {
-        s.push_str(&format!("• {}  {}\n", label(&f.detector), f.preview));
+        s.push_str(&format!(
+            "• {} ({})  {}\n",
+            label(&f.detector),
+            f.detector,
+            f.preview
+        ));
     }
     if q.findings.len() > 6 {
         s.push_str(&format!("• … (+{})\n", q.findings.len() - 6));
     }
-    s.push('\n');
-    s.push_str(if q.direction == "outbound" {
-        t.question_out
-    } else {
-        t.question_in
-    });
-    s.push(' ');
-    s.push_str(&t.timeout_note.replace("{secs}", &secs.to_string()));
+    s.push_str(&format!("{} · {}", q.who, q.host));
     s
 }
 
@@ -513,5 +600,75 @@ mod tests {
         let m = message(&q(f), &EN, 60);
         assert!(!m.contains("hJ9kL1mN3pQ5"));
         assert!(m.contains("evil.example"));
+    }
+
+    #[test]
+    fn dialog_starts_with_a_plain_sentence() {
+        let f = Finding::new(
+            "secret.github_token",
+            Severity::High,
+            concat!("ghp", "_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"),
+        );
+        let ja = message_in(&q(f.clone()), &JA, 60, true);
+        assert!(ja.starts_with(
+            "Claude Code が、パスワードや鍵のような文字を外（evil.example）に送ろうとしました。\n\n止めますか？"
+        ));
+        // The detector id only shows up under the details line.
+        let at = ja.find("くわしく見る").unwrap();
+        assert!(ja.find("secret.github_token").unwrap() > at);
+        let en = message_in(&q(f), &EN, 60, false);
+        assert!(en.starts_with(
+            "Claude Code tried to send something that looks like a password or a key out of your Mac (to evil.example).\n\nStop it?"
+        ));
+    }
+
+    #[test]
+    fn plain_messages_for_tools_and_injections() {
+        let (s, qn) = plain_message(
+            &["mcp.tool_poisoning"],
+            "inbound",
+            "mcp",
+            "claude",
+            "github",
+            true,
+        );
+        assert_eq!(
+            s,
+            "道具「github」から、道具の説明に隠れた、AI への指示が返ってきました。"
+        );
+        assert_eq!(qn, "AI に読ませずに止めますか？");
+        let (s, _) = plain_message(
+            &["mcp.tools_changed"],
+            "inbound",
+            "mcp",
+            "claude",
+            "github",
+            false,
+        );
+        assert_eq!(s, "The tool “github” changed since last time.");
+        let (s, _) = plain_message(
+            &["injection.prompt"],
+            "inbound",
+            "http",
+            "codex",
+            "example.com",
+            true,
+        );
+        assert_eq!(
+            s,
+            "Codex が example.com から読み込んだ内容に、AI をだまして別のことをさせようとする文がありました。"
+        );
+        let (s, _) = plain_message(
+            &["secret.jwt", "pii.email", "secret.private_key"],
+            "outbound",
+            "http",
+            "claude(4400)",
+            "x.io",
+            false,
+        );
+        assert_eq!(
+            s,
+            "Claude Code tried to send something that looks like a password or a key and personal information (an e-mail address, phone or card number…) out of your Mac (to x.io)."
+        );
     }
 }
