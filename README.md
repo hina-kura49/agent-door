@@ -405,4 +405,9 @@ cargo test        # detectors (EN/JA), CA, audit chain, ask gate, MCP relay,
 macos/build.sh    # menu bar app
 ```
 
+The icon (the checkpoint: two halves and a mint light between them) comes from
+`assets/logo/e-checkpoint.svg` and `e-checkpoint-menubar.svg`; `assets/logo/make-icons.sh` renders
+`macos/assets/AppIcon.icns`, the menu bar template images and `assets/icon.png` from them.
+The DMG background is `packaging/dmg/background.svg` (`render-background.sh`).
+
 MIT © kura

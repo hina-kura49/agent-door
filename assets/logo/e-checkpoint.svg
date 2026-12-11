@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+  <clipPath id="sq"><path d="M285 100 H739 C841.2 100 924 182.8 924 285 V739 C924 841.2 841.2 924 739 924 H285 C182.8 924 100 841.2 100 739 V285 C100 182.8 182.8 100 285 100 Z"/></clipPath>
+  <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="140%">
+    <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".30"/>
+  </filter>
+  <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity="0.08"/>
+    <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient>
+  
+  <linearGradient id="eBg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#4f63ff"/><stop offset=".55" stop-color="#5b3ff0"/><stop offset="1" stop-color="#3a1fae"/>
+  </linearGradient>
+  <radialGradient id="eSpot" cx="300" cy="230" r="600" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="eGlassL" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#c9c4ff"/><stop offset="1" stop-color="#8f86f2"/>
+  </linearGradient>
+  <linearGradient id="eGlassR" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="1" stop-color="#e6e2ff" stop-opacity=".95"/>
+  </linearGradient>
+  <linearGradient id="eEdgeL" gradientUnits="userSpaceOnUse" x1="400" y1="0" x2="486" y2="0">
+    <stop offset="0" stop-color="#7cffd8" stop-opacity="0"/><stop offset="1" stop-color="#7cffd8" stop-opacity=".55"/>
+  </linearGradient>
+  <linearGradient id="eEdgeR" gradientUnits="userSpaceOnUse" x1="624" y1="0" x2="538" y2="0">
+    <stop offset="0" stop-color="#2fd6a8" stop-opacity="0"/><stop offset="1" stop-color="#2fd6a8" stop-opacity=".45"/>
+  </linearGradient>
+  <linearGradient id="eGate" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#eafff8"/><stop offset=".5" stop-color="#7dffd6"/><stop offset="1" stop-color="#21d3a2"/>
+  </linearGradient>
+  <clipPath id="eL"><path d="M486 262 A250 250 0 0 0 486 762 Z"/></clipPath><clipPath id="eR"><path d="M538 262 A250 250 0 0 1 538 762 Z"/></clipPath>
+  <filter id="eB10" filterUnits="userSpaceOnUse" x="-100" y="-100" width="1224" height="1224"><feGaussianBlur stdDeviation="10"/></filter><filter id="eB34" filterUnits="userSpaceOnUse" x="-100" y="-100" width="1224" height="1224"><feGaussianBlur stdDeviation="34"/></filter>
+  <filter id="eDrop" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#1a0a5c" flood-opacity=".55"/></filter>
+
+</defs>
+<path d="M285 100 H739 C841.2 100 924 182.8 924 285 V739 C924 841.2 841.2 924 739 924 H285 C182.8 924 100 841.2 100 739 V285 C100 182.8 182.8 100 285 100 Z" fill="#4b3ae0" filter="url(#tileShadow)"/>
+<g clip-path="url(#sq)">
+
+  <rect width="1024" height="1024" fill="url(#eBg)"/>
+  <rect width="1024" height="1024" fill="url(#eSpot)"/>
+  <g filter="url(#eDrop)">
+    <path d="M486 262 A250 250 0 0 0 486 762 Z" fill="#2a1a8a" fill-opacity=".45" transform="translate(0 16)"/>
+    <path d="M538 262 A250 250 0 0 1 538 762 Z" fill="#2a1a8a" fill-opacity=".55" transform="translate(0 16)"/>
+    <path d="M486 262 A250 250 0 0 0 486 762 Z" fill="url(#eGlassL)"/>
+    <path d="M538 262 A250 250 0 0 1 538 762 Z" fill="url(#eGlassR)"/>
+  </g>
+  <g clip-path="url(#eL)"><rect x="380" y="250" width="106" height="520" fill="url(#eEdgeL)"/>
+    <path d="M486 262 A250 250 0 0 0 486 762 Z" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="6"/></g>
+  <g clip-path="url(#eR)"><rect x="538" y="250" width="106" height="520" fill="url(#eEdgeR)"/>
+    <path d="M760 360 A250 250 0 0 1 700 700" fill="none" stroke="#bdb2ff" stroke-opacity=".5" stroke-width="22" filter="url(#eB10)"/>
+    <path d="M538 262 A250 250 0 0 1 538 762 Z" fill="none" stroke="#fff" stroke-width="6"/></g>
+  <rect x="496" y="378" width="32" height="268" rx="16" fill="#5effd0" filter="url(#eB34)"/>
+  <rect x="496" y="378" width="32" height="268" rx="16" fill="#7dffd6" filter="url(#eB10)" opacity=".9"/>
+  <rect x="498" y="380" width="28" height="264" rx="14" fill="url(#eGate)"/>
+  <rect x="504" y="392" width="8" height="120" rx="4" fill="#fff" fill-opacity=".8"/>
+
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#gloss)"/>
+  <path d="M285 100 H739 C841.2 100 924 182.8 924 285 V739 C924 841.2 841.2 924 739 924 H285 C182.8 924 100 841.2 100 739 V285 C100 182.8 182.8 100 285 100 Z" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="4"/>
+</g>
+</svg>

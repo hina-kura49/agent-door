@@ -5,7 +5,8 @@
 //   `agent-door ca --trust`, with undo)  3. Claude Code is installed and signed in  4. connect automatically
 //   (`agent-door connect`, with undo)  5. how to use it
 // Plain words in the text; commands and file names only under "Details (for
-// developers)". The colors are the app icon's red (assets/icon.svg).
+// developers)". The colors are the app icon's blue-violet and mint
+// (assets/logo/e-checkpoint.svg).
 //
 // `AgentDoor --guide-snapshot <dir>` renders every page (and a few states) to
 // PNG offscreen for the README, then quits.
@@ -16,16 +17,19 @@ import SwiftUI
 // MARK: - Look
 
 enum Look {
-    /// The app icon's gradient (assets/icon.svg: #f4604f → #c42d27).
-    static let iconTop = Color(red: 0.957, green: 0.376, blue: 0.310)
-    static let iconBottom = Color(red: 0.769, green: 0.176, blue: 0.153)
-    static let accent = Color(red: 0.85, green: 0.24, blue: 0.20)
+    /// The app icon's gradient (assets/logo/e-checkpoint.svg: #4f63ff → #5b3ff0 → #3a1fae).
+    static let iconTop = Color(red: 0.310, green: 0.388, blue: 1.0)
+    static let iconBottom = Color(red: 0.227, green: 0.122, blue: 0.682)
+    /// Buttons, the current page dot and highlights: the icon's blue-violet.
+    static let accent = Color(red: 0.357, green: 0.247, blue: 0.941)
+    /// The light between the two halves of the icon.
+    static let mint = Color(red: 0.490, green: 1.0, blue: 0.839)
 
     static func paper(_ dark: Bool) -> LinearGradient {
         dark
-            ? LinearGradient(colors: [Color(red: 0.20, green: 0.11, blue: 0.10), Color(red: 0.12, green: 0.10, blue: 0.10)],
+            ? LinearGradient(colors: [Color(red: 0.13, green: 0.11, blue: 0.25), Color(red: 0.09, green: 0.08, blue: 0.15)],
                              startPoint: .top, endPoint: .bottom)
-            : LinearGradient(colors: [Color(red: 1.0, green: 0.92, blue: 0.90), Color(red: 1.0, green: 0.97, blue: 0.96)],
+            : LinearGradient(colors: [Color(red: 0.93, green: 0.92, blue: 1.0), Color(red: 0.98, green: 0.97, blue: 1.0)],
                              startPoint: .top, endPoint: .bottom)
     }
 }
@@ -586,8 +590,8 @@ struct Hero: View {
 
     var arrow: some View {
         HStack(spacing: 6) {
-            ForEach(0..<5, id: \.self) { _ in Circle().fill(.white.opacity(0.9)).frame(width: 5, height: 5) }
-            Image(systemName: "chevron.right").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            ForEach(0..<5, id: \.self) { _ in Circle().fill(Look.mint).frame(width: 5, height: 5) }
+            Image(systemName: "chevron.right").font(.system(size: 16, weight: .bold)).foregroundStyle(Look.mint)
         }
     }
 
