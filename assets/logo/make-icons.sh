@@ -3,6 +3,7 @@
 #   macos/assets/AppIcon.icns        every size macOS asks for (16-1024 px)
 #   macos/assets/menubar.png, @2x    the menu bar template image (black + alpha; macOS recolours it)
 #   assets/icon.png                  256 px, for the README
+#   assets/social-preview.png        1280x640, GitHub's social preview (uploaded by hand in the repo settings)
 # The SVGs come from build/build.py (`python3 assets/logo/build/build.py e` rewrites concept E).
 # Run after changing them and commit the results: CI only reads the PNG / icns files.
 #   CHROME=/path/to/chrome assets/logo/make-icons.sh
@@ -36,5 +37,8 @@ render "$dir/e-checkpoint.svg" 256 1 "$root/assets/icon.png"
 render "$dir/e-checkpoint-menubar.svg" 18 1 "$root/macos/assets/menubar.png"
 render "$dir/e-checkpoint-menubar.svg" 18 2 "$root/macos/assets/menubar@2x.png"
 sips -s dpiWidth 144 -s dpiHeight 144 "$root/macos/assets/menubar@2x.png" >/dev/null
+"$chrome" --headless=new --disable-gpu --hide-scrollbars --no-first-run --user-data-dir="$tmp/profile" \
+  --window-size=1280,640 --default-background-color=00000000 \
+  --screenshot="$root/assets/social-preview.png" "file://$dir/social-preview.svg" >/dev/null 2>&1
 iconutil -c iconset "$root/macos/assets/AppIcon.icns" -o "$tmp/check.iconset"
 ls "$tmp/check.iconset"

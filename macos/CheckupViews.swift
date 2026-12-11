@@ -117,7 +117,7 @@ func plainTitle(_ kind: String) -> String {
     case "agent.any_shell": return t("The AI may run any command without asking", "AI がどんなコマンドでも確認なしで動かせます")
     case "agent.skip_danger_prompt": return t("No warning before the AI's \"do anything\" mode", "AI の「何でもできるモード」に入る前の確認が出ません")
     case "agent.risky_hook": return t("An automatic step sends data out or runs downloads", "自動で動く処理に、外へ送ったり、取ってきたものを動かしたりする命令があります")
-    case "agent.no_sandbox": return t("The AI runs without a safety fence and without asking", "AI が囲い（サンドボックス）なしで、確認せずに動きます")
+    case "agent.no_sandbox": return t("The AI runs outside its safety fence and without asking", "AI が安全の囲いの外で、確認せずに動きます")
     case "instructions.hidden_text": return t("Hidden text in the AI's instructions", "AI への指示ファイルに、人には見えない文が隠れています")
     case "instructions.risky_command": return t("A risky command in the AI's instructions", "AI への指示ファイルに、危ない命令があります")
     case "instructions.secret": return t("A key in the AI's instructions", "AI への指示ファイルに、鍵が書いてあります")
@@ -143,6 +143,26 @@ func plainWhy(_ kind: String) -> String? {
     case "instructions.secret": return t("The AI could send that key out.", "AI がその鍵を外へ送ってしまうおそれがあります。")
     case "git.hooks_path_missing", "guard.not_covered", "guard.no_claude_hook": return t("Traces of the AI could end up in code you publish.", "AI が書いた印が、公開するコードに残るおそれがあります。")
     default: return nil
+    }
+}
+
+/// How to fix it, in everyday words. The exact setting is under "Details (for developers)".
+func plainFix(_ kind: String) -> String {
+    switch kind {
+    case "mcp.unwatched": return t("Press Fix and AgentDoor starts watching this tool.", "「直す」を押すと、この道具も AgentDoor が見張ります。")
+    case "mcp.unpinned_package": return t("Have the tool fixed to one version. Asking whoever set it up is the surest way.", "この道具を、決まった版に固定してください。設定した人に頼むのが確実です。")
+    case "mcp.plain_http": return t("Switch to the tool's encrypted address. The tool's own instructions say how.", "この道具を、暗号化されたつなぎ先に変えてください。道具の案内に書いてあります。")
+    case "config.plaintext_secret", "instructions.secret": return t("Take the key out of that file, and make a new key in case it has leaked.", "そのファイルから鍵を消し、念のため鍵を作り直してください。")
+    case "agent.bypass_permissions": return t("In Claude Code's settings, stop using the mode where the AI does anything without asking.", "Claude Code の設定で、AI が確認なしで何でもするモードを、ふだんは使わないようにしてください。")
+    case "agent.any_shell": return t("Let the AI run only the commands you choose, not every command.", "AI に任せるコマンドを、決まったものだけに絞ってください。")
+    case "agent.skip_danger_prompt": return t("Press Fix and the warning comes back.", "「直す」を押すと、確認が出るように戻ります。")
+    case "agent.risky_hook": return t("If you don't remember adding this automatic step, remove it.", "自分で入れた覚えがなければ、この自動の処理を消してください。")
+    case "agent.no_sandbox": return t("Set the AI to run inside its safety fence again.", "AI を安全の囲いの中で動かす設定に戻してください。")
+    case "instructions.hidden_text": return t("If you didn't write that file, delete it.", "自分で書いたファイルでなければ、消してください。")
+    case "instructions.risky_command": return t("Check that you wrote it, or that you trust whoever made it.", "自分で書いたものか、作った人を信用できるかを確かめてください。")
+    case "git.hooks_path_missing": return t("A code setting points to a place that no longer exists. Ask someone who knows the setup to fix it.", "コードの設定に、もう無い場所を指す行があります。くわしい人に直してもらってください。")
+    case "guard.not_covered", "guard.no_claude_hook": return t("Turn on AgentDoor's check before publishing again. Ask someone who knows the setup if unsure.", "AgentDoor の公開前の点検を入れ直してください。分からなければ、くわしい人に頼んでください。")
+    default: return t("Show “Details (for developers)” below to someone who knows the setup.", "下の「くわしく見る（開発者向け）」を、くわしい人に見せて直してもらってください。")
     }
 }
 
@@ -290,8 +310,8 @@ struct CheckRow: View {
                         .strikethrough(item.state == .fixed)
                     Text(item.state == .fixed ? t("Fixed. A copy of the file was saved first.", "直しました。直す前に、ファイルの控えを取りました。") : (plainWhy(item.kind) ?? item.what))
                         .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if item.file == nil {
-                        Text(t("How to fix: ", "直し方: ") + item.fix)
+                    if item.state != .fixed {
+                        Text(t("How to fix: ", "直し方: ") + plainFix(item.kind))
                             .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -309,7 +329,7 @@ struct CheckRow: View {
                 Text("\(item.agent) · \(item.kind) · \(item.severity)")
                 Text(item.what)
                 Text(item.place)
-                if item.file != nil { Text(item.fix) }
+                Text(item.fix)
             }
             .padding(.leading, 24)
         }
