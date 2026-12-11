@@ -62,6 +62,18 @@ cargo install --path .
 agent-door init        # creates a local CA, prints its fingerprint
 ```
 
+Without Homebrew: download `AgentDoor-<version>-macOS.dmg` from the
+[latest release](https://github.com/hina-kura49/agent-door/releases/latest), open it and drag
+**AgentDoor** onto the **Applications** folder in the window, then open AgentDoor from Applications
+(macOS 13+, Apple silicon and Intel; signed and notarized). The command is inside the app at
+`/Applications/AgentDoor.app/Contents/Resources/agent-door`; link it into your PATH, for example
+`ln -s /Applications/AgentDoor.app/Contents/Resources/agent-door /usr/local/bin/agent-door`.
+The same app is also on the release as a zip, which the Homebrew cask uses.
+
+The DMG is built by `scripts/make-dmg.sh` (also runs locally, unsigned:
+`scripts/make-dmg.sh macos/build/AgentDoor.app macos/dist/AgentDoor.dmg`, Python 3.11+). Its window
+layout is in `packaging/dmg/`, with the background's SVG source and `render-background.sh`.
+
 ## Check-up: `agent-door scan`
 
 Reads your agent and MCP configs, instruction files and skills, and grades the
