@@ -8,7 +8,9 @@
 # notarizes and staples the app.
 #   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, KEYCHAIN_PASSWORD           (signing)
 #   NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64                   (notarization)
-# The Homebrew cask installs this zip; its `binary` stanza links the bundled CLI into the PATH.
+# The release also gets AgentDoor-<version>-macOS.dmg (scripts/make-dmg.sh): the same stapled app next to an
+# Applications link, signed, notarized and stapled itself when the secrets are set.
+# The Homebrew cask installs the zip; its `binary` stanza links the bundled CLI into the PATH.
 name: Release
 
 on:
@@ -53,6 +55,10 @@ jobs:
           rustup toolchain install stable --profile minimal -t aarch64-apple-darwin,x86_64-apple-darwin
           rustup default stable
       - uses: Swatinem/rust-cache@v2
+      # For dmgbuild (scripts/make-dmg.sh), which needs Python 3.11+.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - name: Build the universal CLI
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
@@ -78,6 +84,17 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
           NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
         run: macos/build.sh target/universal/agent-door
+      - name: Build the DMG
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTARIZE: ${{ steps.mode.outputs.notarized == 'true' && '1' || '0' }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          dmg="AgentDoor-$VERSION-macOS.dmg"
+          scripts/make-dmg.sh macos/build/AgentDoor.app "macos/dist/$dmg"
+          (cd macos/dist && shasum -a 256 "$dmg" > "$dmg.sha256")
       - name: Verify the signature
         env:
           NOTARIZED: ${{ steps.mode.outputs.notarized }}
@@ -93,6 +110,8 @@ jobs:
             spctl -a -vv -t exec "$app"
             xcrun stapler validate "$app"
           fi
+          codesign -dv --verbose=2 macos/dist/AgentDoor-*-macOS.dmg 2>&1 | grep -E "Authority|Timestamp" || echo "DMG not signed"
+          if [ "$NOTARIZED" = true ]; then xcrun stapler validate macos/dist/AgentDoor-*-macOS.dmg; fi
           (cd macos/dist && shasum -a 256 -c ./*.sha256)
       # The signed binary that ships, not the one cargo built: catches hardened-runtime breakage.
       - name: Smoke test the signed CLI
@@ -104,7 +123,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release
-          path: macos/dist/AgentDoor-*-macOS.zip*
+          path: |
+            macos/dist/AgentDoor-*-macOS.zip*
+            macos/dist/AgentDoor-*-macOS.dmg*
 
   publish:
     needs: build
@@ -125,11 +146,11 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"
           NOTES="Install with Homebrew: \`brew install --cask hina-kura49/tap/agent-door\` (the menu bar app plus the \`agent-door\` command).
-          Or download **AgentDoor-$V-macOS.zip**, unzip it and move AgentDoor.app to Applications (macOS 13+, Apple silicon and Intel); the command is at \`AgentDoor.app/Contents/Resources/agent-door\`."
+          Or download **AgentDoor-$V-macOS.dmg**, open it and drag AgentDoor to Applications (macOS 13+, Apple silicon and Intel); the command is at \`AgentDoor.app/Contents/Resources/agent-door\`. The same app is also in **AgentDoor-$V-macOS.zip**."
           if [ "$NOTARIZED" = true ]; then
             NOTES="$NOTES
 
-          AgentDoor is signed with a Developer ID and notarized by Apple, so it opens normally."
+          AgentDoor and the DMG are signed with a Developer ID and notarized by Apple, so it opens normally."
           else
             NOTES="$NOTES
 
