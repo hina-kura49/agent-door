@@ -2,6 +2,8 @@
 
 # agent-door
 
+[日本語](README.ja.md)
+
 **Install it, forget it.** A local security guard for AI coding agents on
 macOS — one tool for **every agent** (Claude Code, Codex, Gemini CLI, aider,
 Cursor, any CLI) **and the MCP servers they run**.
@@ -9,19 +11,42 @@ Cursor, any CLI) **and the MCP servers they run**.
 *Formerly `bansho`. Upgrading moves `~/Library/Application Support/bansho` to
 `…/agent-door` automatically; nothing has to be set up again.*
 
-- **Nothing to configure.** `brew install`, open the menu bar app, done.
-  Protection starts with the app and stays on.
+- **Nothing to configure.** Download, open the menu bar app, press
+  **Connect automatically**. Protection starts with the app and stays on.
 - **Nothing leaves your Mac.** No account, no API key, no cloud. The guard
   itself never becomes the leak.
 - **It asks before it blocks.** Risky traffic is held and a native dialog asks
   *Block / Allow this session / Always allow*. Everything else passes untouched.
-- **One-command check-up.** `agent-door scan` grades your agent setup in seconds.
+- **Check-up with a Fix button.** A safety score for your AI tools' settings,
+  and the things it can fix safely are one click away (and one click back).
 
-```sh
-brew install --cask hina-kura49/tap/agent-door
-open -a AgentDoor                                    # protection is on
-agent-door scan                                      # check-up
-```
+## Getting started (no Terminal needed)
+
+<p align="center"><img src="docs/guide-en.gif" width="560" alt="The setup guide: watching starts by itself, trust the key, Claude Code is signed in, Connect automatically, then just type claude"></p>
+
+1. Download **AgentDoor-…-macOS.dmg** from the
+   [latest release](https://github.com/hina-kura49/agent-door/releases/latest), open it and drag
+   **AgentDoor** onto **Applications**.
+2. Open **AgentDoor** from Applications. A short guide opens, and a gate icon appears in the menu
+   bar at the top of the screen. Watching has already started.
+3. Follow the guide (five pages, each shows ✓ when its step is done):
+   - **Trust the key** (optional): your Mac asks for your password, because trusting a new key is
+     an important change. AgentDoor never sees the password. Skip it if you only use Claude Code.
+   - **Claude Code**: if you haven't signed in yet, the guide shows how, step by step — press ⌘ and
+     Space, type “Terminal”, press Return, type `claude`, and sign in in the browser.
+   - **Connect automatically**: one button. A copy of the setting is saved first, and **Undo** puts
+     it back.
+4. Close any Terminal windows that were open, open a new one, and type `claude` as usual. When
+   something risky happens, a window asks you in plain words, for example *“Claude Code tried to
+   send something that looks like a password out of your Mac. Stop it?”*
+
+Open the guide again any time from the menu bar: **Setup guide…**. Click **Check-up…** in the
+same menu for a safety score and a list of what to fix:
+
+<p align="center"><img src="docs/checkup-en.gif" width="560" alt="The check-up: a safety score of 55, three things to fix, Fix on one of them, and Undo"></p>
+
+**Using Claude Code already?** Download [SETUP-WITH-CLAUDE.md](SETUP-WITH-CLAUDE.md), drag it into
+Claude Code and say “do this”. It checks AgentDoor, connects it and tells you what it changed.
 
 It watches what goes out and what comes in, and asks you when:
 
@@ -50,7 +75,15 @@ Each alert says **which process** made the connection
 12-01 11:19:36 BLOCKED ← mcp:fake tools/list  (asked_block; mcp.tool_poisoning)
 ```
 
-## Install
+## Install (for developers)
+
+The DMG above is the easiest way (macOS 13+, Apple silicon and Intel; signed and notarized). The
+command is inside the app at `/Applications/AgentDoor.app/Contents/Resources/agent-door`; link it
+into your PATH, for example
+`ln -s /Applications/AgentDoor.app/Contents/Resources/agent-door /usr/local/bin/agent-door`.
+The same app is also on the release as a zip, which the Homebrew cask uses.
+
+With Homebrew or cargo:
 
 ```sh
 brew install --cask hina-kura49/tap/agent-door   # menu bar app (signed, notarized) + CLI
@@ -60,15 +93,33 @@ brew install hina-kura49/tap/agent-door
 cargo install --path .
 
 agent-door init        # creates a local CA, prints its fingerprint
+open -a AgentDoor      # protection is on
+agent-door scan        # check-up
 ```
 
-Without Homebrew: download `AgentDoor-<version>-macOS.dmg` from the
-[latest release](https://github.com/hina-kura49/agent-door/releases/latest), open it and drag
-**AgentDoor** onto the **Applications** folder in the window, then open AgentDoor from Applications
-(macOS 13+, Apple silicon and Intel; signed and notarized). The command is inside the app at
-`/Applications/AgentDoor.app/Contents/Resources/agent-door`; link it into your PATH, for example
-`ln -s /Applications/AgentDoor.app/Contents/Resources/agent-door /usr/local/bin/agent-door`.
-The same app is also on the release as a zip, which the Homebrew cask uses.
+What the guide's buttons run, for scripts:
+
+| | command | answer (JSON) |
+|---|---|---|
+| state of everything | `agent-door doctor` | app, CA and its trust, protection, Claude Code installed / signed in, connected |
+| Connect automatically | `agent-door connect` | `connected` (with `backup`), `already`, or `ok:false` + `other` / `shell` |
+| Undo | `agent-door disconnect` | `disconnected`, `not_connected` |
+| Trust the key | `agent-door ca --trust` | `trusted`, `already`, or `ok:false` + `cancelled` |
+| Stop trusting it | `agent-door ca --untrust` | `untrusted`, `not_trusted` |
+| check-up Fix / Undo | `agent-door fix --file F --pointer P [--undo]` | `fixed` (with `backup`), `already`, `undone`, or `ok:false` |
+
+`connect` adds a marked block to the end of `~/.zshrc` (`$ZDOTDIR/.zshrc`; `~/.bash_profile` for
+bash) that defines a `claude` function running `agent-door run --ask -- claude`, or plain `claude`
+when the agent-door command is gone, so removing the app never breaks Claude Code. A copy of the
+file is saved next to it first (`.zshrc.agent-door-<time>.bak`), nothing outside the block is
+changed, a symlinked file is edited in place, and if the file already defines `claude` (alias or
+function) nothing is written (`other`). `disconnect` removes only the block. Close and reopen
+Terminal windows afterwards.
+
+`fix` works on the findings that `scan --json` gives a `target` (file + JSON pointer): it wraps an
+unwatched local MCP server in `agent-door mcp --ask` (other keys such as `env` stay), or removes
+`skipDangerousModePermissionPrompt`. It saves a copy of the file first, changes only that value and
+records it in `fixes.json`, so `--undo` puts back exactly what was there.
 
 The DMG is built by `scripts/make-dmg.sh` (also runs locally, unsigned:
 `scripts/make-dmg.sh macos/build/AgentDoor.app macos/dist/AgentDoor.dmg`, Python 3.11+). Its window
@@ -76,7 +127,7 @@ layout is in `packaging/dmg/`, with the background's SVG source and `render-back
 
 ## Check-up: `agent-door scan`
 
-Reads your agent and MCP configs, instruction files and skills, and grades the
+In the menu bar app: **Check-up…**. Reads your agent and MCP configs, instruction files and skills, and grades the
 setup. **Nothing is executed** (MCP servers are not started, unlike scanners
 that launch them to list tools) and **nothing is sent anywhere**.
 
@@ -127,8 +178,11 @@ agent that resends the same conversation every turn is not asked again.
 "Always allow" is stored in `allow.txt` (hashes only, never the value):
 `agent-door rules` lists it, `agent-door rules --clear` resets it.
 
-Dialogs follow your macOS language (English or Japanese; override with
-`AGENT_DOOR_LANG=en|ja`). Headless use: `AGENT_DOOR_ASK_AUTO=deny` (or `allow`).
+Dialogs and notifications say what happened in plain words first (*“Claude
+Code tried to send something that looks like a password or a key out of your Mac
+(to api.example.com). Stop it?”*), with the detector names and redacted values
+under “Details (for developers)” at the bottom. They follow your macOS language
+(English or Japanese; override with `AGENT_DOOR_LANG=en|ja`). Headless use: `AGENT_DOOR_ASK_AUTO=deny` (or `allow`).
 
 ## Use it with any agent
 
@@ -273,8 +327,9 @@ Push history and the app's questions are in
 
 `AgentDoor.app` starts the proxy in ask mode as soon as it opens (and keeps it
 on across launches unless you turn it off), shows recent findings and
-decisions, runs the check-up, and turns its icon red after a high-severity
-finding. The release build (GitHub Releases, and the Homebrew cask) is signed
+decisions, runs the check-up in its own window (score, plain-language list, Fix / Undo), opens the
+setup guide on first launch (and from **Setup guide…**), and turns its icon red after a
+high-severity finding. The release build (GitHub Releases, and the Homebrew cask) is signed
 with a Developer ID and notarized by Apple. Build it yourself with
 `macos/build.sh` (needs the Xcode command line tools).
 
@@ -301,6 +356,7 @@ agent-door tail -f
 | `known_hosts.txt` | hosts already seen (for the "new destination" signal) |
 | `allow.txt` | "Always allow" rules: detector, truncated hash, host |
 | `mcp_tools/*.json` | tool-definition hashes per MCP server |
+| `fixes.json` | what the check-up's Fix button changed, so Undo can put it back |
 
 Secrets are **never** written in full: only a redacted preview
 (`AKIAQW…GH (20 chars)`) and a truncated SHA-256. Your client's own API key
@@ -312,9 +368,18 @@ chain safely: appends take a file lock.
 
 ## The CA
 
-agent-door does not install its CA anywhere. `agent-door ca` prints the path,
-fingerprint, and the manual `security add-trusted-cert` command if you ever
-want other apps to trust it (login keychain, not System; remove it after).
+agent-door creates a local CA on first use (`~/Library/Application Support/agent-door/ca.pem`;
+the key is 0600 and never leaves that folder). `agent-door run` hands it to the agent it starts
+(`NODE_EXTRA_CA_CERTS` and friends), so watching Claude Code needs no trust setting at all.
+
+The menu bar app's guide offers **Trust the key** for everything else that uses the macOS trust
+store: it runs `agent-door ca --trust`, which adds the CA to your **login** keychain and trusts it
+as a root **for SSL only** (never the System keychain, never admin trust settings). macOS asks for
+your password first; the guide explains why before you press the button. **Stop trusting the key**
+(`agent-door ca --untrust`) removes the trust setting and the certificate again. While it is
+trusted, anyone who could read the CA key in that folder could impersonate websites to apps that
+use the macOS trust store, so leave it untrusted if you don't need it. `agent-door ca` prints the
+path and fingerprint; `agent-door ca --json` also says whether it is trusted.
 
 ## Limits
 
