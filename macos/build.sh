@@ -27,13 +27,13 @@ if [ "$ARCHS" = universal ]; then
   TMP=$(mktemp -d)
   for a in arm64 x86_64; do
     swiftc -O -parse-as-library -target "$a-apple-macos13" \
-      AgentDoorApp.swift PushGuard.swift -o "$TMP/AgentDoor-$a"
+      AgentDoorApp.swift PushGuard.swift GuideViews.swift CheckupViews.swift -o "$TMP/AgentDoor-$a"
   done
   lipo -create "$TMP/AgentDoor-arm64" "$TMP/AgentDoor-x86_64" -output "$APP/Contents/MacOS/AgentDoor"
   rm -rf "$TMP"
 else
   swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13" \
-    AgentDoorApp.swift PushGuard.swift -o "$APP/Contents/MacOS/AgentDoor"
+    AgentDoorApp.swift PushGuard.swift GuideViews.swift CheckupViews.swift -o "$APP/Contents/MacOS/AgentDoor"
 fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

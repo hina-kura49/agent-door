@@ -12,7 +12,18 @@ import SwiftUI
 
 // MARK: - Texts
 
-let isJapanese = (Locale.preferredLanguages.first ?? "").hasPrefix("ja")
+/// AGENT_DOOR_LANG=en|ja overrides the macOS language (the CLI's dialogs read it too).
+let isJapanese: Bool = {
+    if let l = ProcessInfo.processInfo.environment["AGENT_DOOR_LANG"], !l.isEmpty { return l.hasPrefix("ja") }
+    return (Locale.preferredLanguages.first ?? "").hasPrefix("ja")
+}()
+
+/// `--guide-snapshot <dir>`: render the setup guide to PNG and quit.
+let snapshotDir: String? = {
+    let a = CommandLine.arguments
+    guard let i = a.firstIndex(of: "--guide-snapshot"), i + 1 < a.count else { return nil }
+    return a[i + 1]
+}()
 
 func t(_ en: String, _ ja: String) -> String { isJapanese ? ja : en }
 
@@ -83,6 +94,8 @@ final class Store: ObservableObject {
     @Published var running = false
     @Published var mode = ""
     @Published var error: String?
+    /// Snapshots set `running` and `mode` by hand.
+    var frozen = false
 
     private var proc: Process?
     private var timer: Timer?
@@ -96,6 +109,14 @@ final class Store: ObservableObject {
 
     init() {
         AppDelegate.store = self
+        if let dir = snapshotDir {
+            DispatchQueue.main.async {
+                Guide.snapshot(to: dir, store: self)
+                Checkup.snapshot(to: dir)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         refresh()
         if wantsWatching {
             // Start only if nothing (e.g. `brew services`) already listens on 8877.
@@ -103,6 +124,7 @@ final class Store: ObservableObject {
                 if !self.running { self.start() }
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { Guide.showOnFirstLaunch(store: self) }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -154,6 +176,7 @@ final class Store: ObservableObject {
 
     /// Ask the proxy on 8877 whether it is up, and in which mode.
     func checkProxy() {
+        if frozen { return }
         var req = URLRequest(url: URL(string: "http://127.0.0.1:8877/")!)
         req.timeoutInterval = 1
         let cfg = URLSessionConfiguration.ephemeral
@@ -206,9 +229,6 @@ final class Store: ObservableObject {
     var ownsProxy: Bool { proc?.isRunning == true }
 
     func openTail() { inTerminal("tail -f") }
-
-    /// Check-up of agent configs, MCP servers and skills (`agent-door scan`).
-    func openScan() { inTerminal("scan") }
 
     private func inTerminal(_ args: String) {
         guard let bin = doorPath() else { return }
@@ -278,6 +298,7 @@ struct ItemRow: View {
 struct MenuView: View {
     @ObservedObject var store: Store
     @ObservedObject var guardStore: GuardStore
+    @ObservedObject var guide = Guide.model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -297,9 +318,16 @@ struct MenuView: View {
             if let e = store.error {
                 Text(e).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
-            if store.running {
-                Text(t("Opt a command in:  agent-door run -- claude", "使うとき:  agent-door run -- claude"))
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            if guide.connected {
+                Label(t("Claude Code started in Terminal goes through AgentDoor.", "ターミナルで始めた Claude Code を見張ります。"),
+                      systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            } else {
+                Button(t("Connect Claude Code…", "Claude Code とつなぐ…")) {
+                    guide.page = 3
+                    Guide.show(store: store)
+                }
+                .font(.system(size: 12))
             }
             HStack(spacing: 16) {
                 Label("\(store.highLastHour)", systemImage: "exclamationmark.triangle")
@@ -318,7 +346,12 @@ struct MenuView: View {
             Divider()
             PushGuardSection(store: guardStore)
             Divider()
-            Button(t("Check-up (scan agents, MCP servers, skills)", "健康診断（エージェント・MCP・skill を調べる）")) { store.openScan() }
+            Button(t("Check-up…", "点検する…")) { Checkup.show() }
+                .help(t("Reads your AI tools' settings and shows what to fix", "AI の道具の設定を読み、直すことを見せます"))
+            Button(t("Setup guide…", "使い方ガイド…")) {
+                guide.page = 0
+                Guide.show(store: store)
+            }
             HStack {
                 Button(t("Log in Terminal", "ターミナルで記録")) { store.openTail() }
                 Button(t("Allow rules", "許可の一覧")) { store.openRules() }
@@ -333,6 +366,7 @@ struct MenuView: View {
         }
         .padding(12)
         .frame(width: 400)
+        .onAppear { guide.refresh() }
     }
 
     var status: String {
