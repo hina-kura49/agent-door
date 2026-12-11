@@ -23,6 +23,24 @@ pub struct Item {
     pub place: String,
     pub what: String,
     pub fix: String,
+    /// Where `agent-door fix` can change it (JSON file + JSON pointer), for
+    /// items it can fix itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+}
+
+/// A value in a JSON file: the file's full path and a JSON pointer.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Target {
+    pub file: String,
+    pub pointer: String,
+}
+
+fn pointer(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|p| format!("/{}", p.replace('~', "~0").replace('/', "~1")))
+        .collect()
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -70,6 +88,7 @@ pub fn run(home: &Path, project: &Path) -> Report {
         if let Some(map) = v.get(*key).and_then(Value::as_object) {
             for (name, s) in map {
                 c.mcp_server(agent, &format!("{} › {key}.{name}", show(path)), name, s);
+                c.fixable_unwatched(path, &[key, name]);
             }
         }
         // ~/.claude.json keeps per-project servers too.
@@ -83,6 +102,7 @@ pub fn run(home: &Path, project: &Path) -> Report {
                             name,
                             s,
                         );
+                        c.fixable_unwatched(path, &["projects", dir, "mcpServers", name]);
                     }
                 }
             }
@@ -155,7 +175,18 @@ impl Checkup {
             place: place.to_string(),
             what,
             fix,
+            target: None,
         });
+    }
+
+    /// Mark the last added item as fixable by `agent-door fix`.
+    fn fixable(&mut self, file: &Path, parts: &[&str]) {
+        if let Some(i) = self.r.items.last_mut() {
+            i.target = Some(Target {
+                file: file.display().to_string(),
+                pointer: pointer(parts),
+            });
+        }
     }
 
     fn read(&mut self, path: &Path) -> Option<String> {
@@ -179,6 +210,19 @@ impl Checkup {
             + count(Severity::Low).min(10);
         self.r.score = 100u32.saturating_sub(penalty);
         self.r
+    }
+
+    /// `mcp_server` just ran: if it reported this server as unwatched, the
+    /// fix (wrapping it in `agent-door mcp`) can be done for the person.
+    fn fixable_unwatched(&mut self, path: &Path, parts: &[&str]) {
+        if self
+            .r
+            .items
+            .last()
+            .is_some_and(|i| i.id == "mcp.unwatched" && i.target.is_none())
+        {
+            self.fixable(path, parts);
+        }
     }
 
     fn mcp_server(&mut self, agent: &str, place: &str, name: &str, s: &Value) {
@@ -398,6 +442,7 @@ impl Checkup {
                     "Set it to false or remove it",
                 ),
             );
+            self.fixable(path, &["skipDangerousModePermissionPrompt"]);
         }
         if let Some(hooks) = v.get("hooks") {
             let mut cmds = Vec::new();

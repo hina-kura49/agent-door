@@ -1,8 +1,10 @@
 //! The local certificate authority used to intercept TLS.
 //!
 //! The CA is created on first use in the data directory. Its private key is
-//! written with mode 0600 and never leaves that directory. Nothing is added to
-//! any keychain: clients opt in per process with `NODE_EXTRA_CA_CERTS` etc.
+//! written with mode 0600 and never leaves that directory. Clients opt in per
+//! process with `NODE_EXTRA_CA_CERTS` etc. The CA is added to the login
+//! keychain only when you ask (`agent-door ca --trust`, or the menu bar app's
+//! guide); see `keychain.rs`.
 
 use anyhow::{Context, Result};
 use rcgen::{
@@ -214,16 +216,15 @@ pub fn pem_to_der(pem: &str) -> Result<CertificateDer<'static>> {
         .context("bad PEM")
 }
 
-/// Instructions printed instead of touching any keychain.
+/// What `agent-door init` / `agent-door ca` print.
 pub fn trust_instructions(ca: &Ca) -> String {
     format!(
         "CA certificate: {cert}\nSHA-256: {fp}\n\n\
-agent-door never installs this CA anywhere. Per-process opt-in is the default:\n  \
+Per-process opt-in needs no trust setting:\n  \
 agent-door run -- <command>        (sets HTTPS_PROXY + NODE_EXTRA_CA_CERTS for that command only)\n\n\
-If you really want other apps to trust it, add it to your *login* keychain yourself\n\
-(not System), and remove it when done:\n  \
-security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db {cert}\n  \
-security delete-certificate -Z <SHA-1> ~/Library/Keychains/login.keychain-db\n",
+To let other programs that use the macOS trust store accept it too, trust it in your\n\
+*login* keychain (SSL only, never System; macOS asks for your password):\n  \
+agent-door ca --trust              (undo: agent-door ca --untrust)\n",
         cert = ca.cert_path.display(),
         fp = ca.fingerprint()
     )

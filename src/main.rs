@@ -1,4 +1,4 @@
-use agent_door::{ask, audit, ca, checkup, lifeline, mcp, proxy, report};
+use agent_door::{ask, audit, ca, checkup, connect, lifeline, mcp, proxy, report};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -137,8 +137,45 @@ enum Cmd {
     },
     /// Check the audit log's hash chain.
     Verify,
-    /// Show the CA certificate path, fingerprint and manual trust steps.
-    Ca,
+    /// Show the CA certificate path and fingerprint; with --trust, trust it in
+    /// your login keychain (macOS asks for your password), --untrust undoes it.
+    Ca {
+        /// Trust the CA in the login keychain (SSL only). Prints JSON.
+        #[arg(long, conflicts_with = "untrust")]
+        trust: bool,
+        /// Stop trusting it and remove it from the login keychain. Prints JSON.
+        #[arg(long)]
+        untrust: bool,
+        /// Print the state as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Make `claude` typed in Terminal go through agent-door: adds a small,
+    /// marked block to ~/.zshrc (a copy of the file is saved first; nothing
+    /// else is changed). Prints JSON.
+    Connect {
+        /// agent-door command to use (default: the app's copy, else this one).
+        #[arg(long, hide = true)]
+        cli: Option<PathBuf>,
+    },
+    /// Undo `connect`: remove only agent-door's block (a copy is saved first). Prints JSON.
+    Disconnect,
+    /// The state of the setup as JSON: app, CA, protection, Claude Code, connection.
+    Doctor,
+    /// Fix one check-up finding that has a `target` in `scan --json` (wrap an
+    /// MCP server in `agent-door mcp`, or remove a risky setting). A copy of
+    /// the file is saved first. Prints JSON.
+    Fix {
+        /// The JSON file (`target.file`).
+        #[arg(long)]
+        file: PathBuf,
+        /// The JSON pointer (`target.pointer`).
+        #[arg(long)]
+        pointer: String,
+        /// Put the value back as it was before the fix.
+        #[arg(long)]
+        undo: bool,
+    },
     /// Push guard: find AI signatures (Co-Authored-By trailers, "Generated
     /// with" lines, agent branches, committed agent files) before a git push
     /// publishes them, and ask first. Formerly ccblind.
@@ -270,7 +307,80 @@ fn main() -> Result<()> {
 async fn async_main(cli: Cli) -> Result<()> {
     match cli.cmd {
         Cmd::Guard { .. } => unreachable!(),
-        Cmd::Init | Cmd::Ca => {
+        Cmd::Connect { cli } => {
+            let Some(rc) = connect::current_rc() else {
+                println!("{}", serde_json::json!({"ok": false, "error": "shell"}));
+                std::process::exit(1);
+            };
+            let cli = cli.unwrap_or_else(connect::default_cli);
+            let v = connect::connect(&rc, &cli);
+            println!("{v}");
+            if v["ok"] != true {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Disconnect => {
+            let Some(rc) = connect::current_rc() else {
+                println!("{}", serde_json::json!({"ok": false, "error": "shell"}));
+                std::process::exit(1);
+            };
+            let v = connect::disconnect(&rc);
+            println!("{v}");
+            if v["ok"] != true {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Fix {
+            file,
+            pointer,
+            undo,
+        } => {
+            let v = if undo {
+                agent_door::fix::undo(&file, &pointer, &data_dir())
+            } else {
+                agent_door::fix::fix(&file, &pointer, &connect::default_cli(), &data_dir())
+            };
+            println!("{v}");
+            if v["ok"] != true {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Doctor => {
+            let home = dirs::home_dir().context("no home directory")?;
+            let rc = connect::current_rc();
+            let v = connect::doctor(
+                &home,
+                rc.as_deref(),
+                &connect::default_cli(),
+                door_listening(DEFAULT_PORT),
+            );
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        Cmd::Ca {
+            trust,
+            untrust,
+            json,
+        } if trust || untrust || json => {
+            let home = dirs::home_dir().context("no home directory")?;
+            let ca = ca::Ca::load_or_create(&data_dir())?;
+            let v = if trust {
+                agent_door::keychain::trust(&ca.cert_path, &home)
+            } else if untrust {
+                agent_door::keychain::untrust(&ca.cert_path, &home)
+            } else {
+                serde_json::json!({
+                    "ok": true,
+                    "cert": ca.cert_path,
+                    "sha256": ca.fingerprint(),
+                    "trusted": agent_door::keychain::is_trusted(&ca.cert_path),
+                })
+            };
+            println!("{v}");
+            if v["ok"] != true {
+                std::process::exit(1);
+            }
+        }
+        Cmd::Init | Cmd::Ca { .. } => {
             let ca = ca::Ca::load_or_create(&data_dir())?;
             println!("Data directory: {}", data_dir().display());
             print!("{}", ca::trust_instructions(&ca));

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="640" viewBox="0 0 1280 640">
+  <!-- GitHub social preview (Settings > General > Social preview). Render with
+       assets/logo/make-icons.sh, which writes assets/social-preview.png (1280x640). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f63ff"/><stop offset=".55" stop-color="#5b3ff0"/><stop offset="1" stop-color="#3a1fae"/>
+    </linearGradient>
+    <radialGradient id="spot" cx="330" cy="200" r="700" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7dffd6"/><stop offset="1" stop-color="#21d3a2"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#spot)"/>
+  <image href="e-checkpoint.svg" xlink:href="e-checkpoint.svg" x="90" y="150" width="340" height="340"/>
+  <g font-family="-apple-system, 'SF Pro Display', 'Helvetica Neue', sans-serif" fill="#fff">
+    <text x="480" y="285" font-size="92" font-weight="800" letter-spacing="-1">agent-door</text>
+    <rect x="484" y="312" width="120" height="8" rx="4" fill="url(#mint)"/>
+    <text x="482" y="382" font-size="36" font-weight="600">A local guard for AI coding agents</text>
+    <text x="482" y="430" font-size="28" font-weight="500" fill-opacity=".85">Asks before secrets leave your Mac.</text>
+  </g>
+</svg>
