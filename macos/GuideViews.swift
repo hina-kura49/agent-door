@@ -1,8 +1,8 @@
 // The setup guide: five pages that open on the first launch and from the menu
 // (Setup guide…). Each page says one thing, checks the Mac's state itself and
 // shows ✓ when that step is done:
-//   1. welcome, protection is on  2. trust AgentDoor's key (`agent-door ca --trust`,
-//   with undo)  3. Claude Code is installed and signed in  4. connect automatically
+//   1. welcome, protection is on  2. optional: trust AgentDoor's key ("Not now" is the default;
+//   `agent-door ca --trust`, with undo)  3. Claude Code is installed and signed in  4. connect automatically
 //   (`agent-door connect`, with undo)  5. how to use it
 // Plain words in the text; commands and file names only under "Details (for
 // developers)". The colors are the app icon's red (assets/icon.svg).
@@ -40,6 +40,8 @@ final class GuideModel: ObservableObject {
     @Published var claudeSignedIn = false
     @Published var connected = false
     @Published var caTrusted = false
+    /// The key page's choice. "Not now" unless the person picks the other one.
+    @Published var wantsTrust = false
     @Published var other = false
     @Published var shellSupported = true
     @Published var busy = false
@@ -161,6 +163,7 @@ enum Guide {
             ("1-welcome-off", 0, false, true, true, false, false),
             ("1-welcome", 0, true, true, true, false, false),
             ("2-key", 1, true, true, true, false, false),
+            ("2-key-chosen", 1, true, true, true, false, false),
             ("2-key-trusted", 1, true, true, true, true, false),
             ("2-key-details", 1, true, true, true, false, true),
             ("3-claude-missing", 2, true, false, false, false, false),
@@ -172,6 +175,7 @@ enum Guide {
         ]
         for (name, page, watching, installed, signed, connected, details) in shots {
             m.caTrusted = connected
+            m.wantsTrust = name == "2-key-chosen"
             m.page = page
             store.running = watching
             store.mode = watching ? "ask" : ""
@@ -258,26 +262,32 @@ struct GuideView: View {
         }
     }
 
-    // 2
+    // 2 (optional: "Not now" is the default)
     var key: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Title(t("Let your Mac trust AgentDoor's key", "安全のための鍵を Mac に覚えさせる"))
+            Title(t("Optional: check inside other apps' traffic too", "任意: ほかのアプリの通信の中身も確かめる"))
             if model.caTrusted {
                 Check(t("Your Mac trusts AgentDoor's key.", "Mac が AgentDoor の鍵を信頼しています。"), ok: true)
                 Para(t("You can take this back at any time.", "いつでも外せます。"))
                 Button(t("Stop trusting the key", "信頼を外す")) { model.untrust() }.disabled(model.busy).buttonStyle(SecondaryButton())
             } else {
-                Para(t("To look inside the AI's encrypted traffic, AgentDoor made a key that is used only on this Mac and never leaves it. When your Mac trusts the key, other apps' traffic can be checked too. If you only want to watch Claude Code, you can skip this step.",
-                       "AgentDoor は、AI の暗号化された通信の中身を確かめるために、この Mac の中だけで使う鍵を作りました。鍵は Mac の外に出ません。Mac にこの鍵を信頼させると、ほかのアプリの通信も確かめられます。Claude Code を見張るだけなら、この手順は飛ばしてもかまいません。"))
-                Para(t("When you press the button, your Mac asks for your password. Trusting a new key is an important change, so your Mac checks that it is really you. AgentDoor never sees the password.",
-                       "ボタンを押すと、Mac がパスワードを聞いてきます。信頼する鍵を増やすのは大事な変更なので、本人かどうかを Mac が確かめるためです。AgentDoor がパスワードを見ることはありません。"))
-                Button(t("Trust the key", "鍵を信頼する")) { model.trust() }
-                    .buttonStyle(PrimaryButton()).disabled(model.busy)
+                Para(t("Watching Claude Code does not need this step. Most people can leave it as “Not now” and go on.",
+                       "Claude Code を見張るのに、この手順は要りません。ふつうは「今はしない」のまま次へ進んでください。"))
+                VStack(alignment: .leading, spacing: 8) {
+                    Choice(on: !model.wantsTrust, title: t("Not now (recommended)", "今はしない（おすすめ）")) { model.wantsTrust = false }
+                    Choice(on: model.wantsTrust, title: t("Also check inside other apps' traffic (for people who want to)", "ほかのアプリの通信の中身も確かめる（確かめたい人だけ）")) { model.wantsTrust = true }
+                }
+                if model.wantsTrust {
+                    Para(t("Your Mac then trusts a key that AgentDoor made on this Mac. The key never leaves your Mac. When you press the button, your Mac asks for your password, because trusting a new key is an important change. AgentDoor never sees the password.",
+                           "Mac に、AgentDoor がこの Mac の中で作った鍵を信頼させます。鍵は Mac の外に出ません。ボタンを押すと、Mac がパスワードを聞いてきます。信頼する鍵を増やすのは大事な変更なので、本人かどうかを Mac が確かめるためです。AgentDoor がパスワードを見ることはありません。"))
+                    Button(t("Trust the key", "鍵を信頼する")) { model.trust() }
+                        .buttonStyle(PrimaryButton()).disabled(model.busy)
+                }
             }
             if let msg = model.message { Text(msg).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             Details(open: $detailsOpen) {
-                Text(t("Adds the local CA (~/Library/Application Support/agent-door/ca.pem) to the login keychain and trusts it as a root for SSL only (never the System keychain). Undo removes the trust setting and the certificate. agent-door run does not need it.",
-                       "ローカルの CA（~/Library/Application Support/agent-door/ca.pem）をログインのキーチェーンに入れ、SSL だけのルートとして信頼します（System のキーチェーンには入れません）。外すと、信頼の設定と証明書を消します。agent-door run にはこの手順は要りません。"))
+                Text(t("Adds the local CA (~/Library/Application Support/agent-door/ca.pem) to the login keychain and trusts it as a root for SSL only (never the System keychain). Undo removes the trust setting and the certificate. agent-door run (what Connect automatically uses) does not need it: it hands the CA to the agent it starts. While trusted, anyone who could read the CA key could impersonate websites to apps that use the macOS trust store.",
+                       "ローカルの CA（~/Library/Application Support/agent-door/ca.pem）をログインのキーチェーンに入れ、SSL だけのルートとして信頼します（System のキーチェーンには入れません）。外すと、信頼の設定と証明書を消します。「自動でつなぐ」が使う agent-door run は、始める AI に CA を直接渡すので、この手順は要りません。信頼している間は、CA の鍵を読める人が、macOS の信頼を使うアプリに対してウェブサイトになりすませます。"))
                 Text(t("Same from Terminal: agent-door ca --trust / agent-door ca --untrust", "ターミナルでは: agent-door ca --trust / agent-door ca --untrust"))
             }
         }
@@ -388,6 +398,23 @@ struct Para: View {
     init(_ s: String) { self.s = s }
     var body: some View {
         Text(s).font(.system(size: 14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One of the key page's two choices, like a radio button.
+struct Choice: View {
+    let on: Bool
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 17)).foregroundStyle(on ? Look.accent : Color.secondary)
+                Text(title).font(.system(size: 14, weight: on ? .semibold : .regular))
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 

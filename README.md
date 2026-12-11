@@ -22,7 +22,7 @@ Cursor, any CLI) **and the MCP servers they run**.
 
 ## Getting started (no Terminal needed)
 
-<p align="center"><img src="docs/guide-en.gif" width="560" alt="The setup guide: watching starts by itself, trust the key, Claude Code is signed in, Connect automatically, then just type claude"></p>
+<p align="center"><img src="docs/guide-en.gif" width="560" alt="The setup guide: watching starts by itself, the optional key page stays on Not now, Claude Code is signed in, Connect automatically, then just type claude"></p>
 
 1. Download **AgentDoor-…-macOS.dmg** from the
    [latest release](https://github.com/hina-kura49/agent-door/releases/latest), open it and drag
@@ -30,8 +30,10 @@ Cursor, any CLI) **and the MCP servers they run**.
 2. Open **AgentDoor** from Applications. A short guide opens, and a gate icon appears in the menu
    bar at the top of the screen. Watching has already started.
 3. Follow the guide (five pages, each shows ✓ when its step is done):
-   - **Trust the key** (optional): your Mac asks for your password, because trusting a new key is
-     an important change. AgentDoor never sees the password. Skip it if you only use Claude Code.
+   - **Optional: check inside other apps' traffic.** Watching Claude Code doesn't need this, so
+     the page starts on **Not now**; just press Next. Only if you pick the other choice does it
+     offer **Trust the key**, and then your Mac asks for your password (trusting a new key is an
+     important change; AgentDoor never sees the password).
    - **Claude Code**: if you haven't signed in yet, the guide shows how, step by step — press ⌘ and
      Space, type “Terminal”, press Return, type `claude`, and sign in in the browser.
    - **Connect automatically**: one button. A copy of the setting is saved first, and **Undo** puts
@@ -372,8 +374,9 @@ agent-door creates a local CA on first use (`~/Library/Application Support/agent
 the key is 0600 and never leaves that folder). `agent-door run` hands it to the agent it starts
 (`NODE_EXTRA_CA_CERTS` and friends), so watching Claude Code needs no trust setting at all.
 
-The menu bar app's guide offers **Trust the key** for everything else that uses the macOS trust
-store: it runs `agent-door ca --trust`, which adds the CA to your **login** keychain and trusts it
+Trusting it is optional and off by default. The guide's key page starts on **Not now**; only if
+you choose to also check other apps' traffic (anything that uses the macOS trust store) does it
+offer **Trust the key**: it runs `agent-door ca --trust`, which adds the CA to your **login** keychain and trusts it
 as a root **for SSL only** (never the System keychain, never admin trust settings). macOS asks for
 your password first; the guide explains why before you press the button. **Stop trusting the key**
 (`agent-door ca --untrust`) removes the trust setting and the certificate again. While it is
